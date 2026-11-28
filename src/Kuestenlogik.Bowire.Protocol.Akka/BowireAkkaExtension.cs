@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Threading.Channels;
 using Akka.Actor;
 using Akka.Event;
@@ -130,19 +133,27 @@ public sealed class BowireAkkaExtension : IExtension
             var config = system.Settings.Config;
             if (!config.HasPath("bowire.akka.tell")) return null;
             var paths = config.GetStringList("bowire.akka.tell.paths") ?? [];
-            var types = new List<Type>();
+            var registered = system.Settings.Setup.Get<BowireAkkaSetup>();
+            var types = new List<(Type, Func<JsonElement, object?>)>();
             foreach (var name in config.GetStringList("bowire.akka.tell.message-types") ?? [])
             {
-                var type = Type.GetType(name, throwOnError: false);
-                if (type is null) system.Log.Warning("Bowire: tell message type '{0}' does not resolve and is not allowed.", name);
-                else types.Add(type);
+                // A type the host registered with its JSON type info first (#90);
+                // reflection only for a name it did not register.
+                if (registered.HasValue && registered.Value.Find(name) is { } info)
+                    types.Add((info.Type, TellPolicy.Reader(info)));
+                else if (!RuntimeFeature.IsDynamicCodeSupported)
+                    system.Log.Warning("Bowire: tell message type '{0}' is not registered through BowireAkkaSetup, and this host cannot read it by reflection; it is not allowed.", name);
+                else if (ByReflection(name) is { } entry)
+                    types.Add(entry);
+                else
+                    system.Log.Warning("Bowire: tell message type '{0}' does not resolve and is not allowed.", name);
             }
             if (paths.Count == 0 || types.Count == 0)
             {
                 system.Log.Warning("Bowire: bowire.akka.tell allows no path or no type; Tell stays off.");
                 return null;
             }
-            var policy = new TellPolicy(paths, types);
+            var policy = TellPolicy.FromReaders(paths, types);
             system.Log.Warning("Bowire: the workbench may send {0} to {1}.",
                 string.Join(", ", policy.MessageTypes.Keys), string.Join(", ", policy.Paths));
             return policy;
@@ -153,6 +164,24 @@ public sealed class BowireAkkaExtension : IExtension
             return null;
         }
     }
+
+    /// <summary>A HOCON type name the host did not register, resolved and read by reflection; null when it does not resolve.</summary>
+    /// <remarks>
+    /// Only reached where dynamic code is supported (the caller checks
+    /// <see cref="RuntimeFeature.IsDynamicCodeSupported"/>), so an AOT host
+    /// never gets here. A trimmed host can: HOCON names the type by string,
+    /// which no annotation can make known to the trimmer. The fix is on the
+    /// host's side and is what <see cref="BowireAkkaSetup"/> is for; a name
+    /// that trimming removed resolves to null here and is logged as not
+    /// allowed, so nothing fails silently.
+    /// </remarks>
+    [UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode",
+        Justification = "HOCON names the type by string; a trimmed host registers it through BowireAkkaSetup, and an unregistered name trimming removed resolves to null and is logged. https://github.com/Kuestenlogik/Bowire.Protocol.Akka/issues/90")]
+    [UnconditionalSuppressMessage("Trimming", "IL2057:UnrecognizedTypeName",
+        Justification = "As above: a type named in configuration. https://github.com/Kuestenlogik/Bowire.Protocol.Akka/issues/90")]
+    [RequiresDynamicCode("Reads the type by reflection; the caller checks RuntimeFeature.IsDynamicCodeSupported.")]
+    private static (Type, Func<JsonElement, object?>)? ByReflection(string name) =>
+        Type.GetType(name, throwOnError: false) is { } type ? (type, TellPolicy.ReflectionReader(type)) : null;
 
     /// <summary>
     /// True when at least one Bowire subscriber is listening — to the

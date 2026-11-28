@@ -141,6 +141,26 @@ bowire.akka.tell {
 }
 ```
 
+Both read each message type by reflection, so neither works in a trimmed or AOT host. There, list the types with their source-generated JSON type info instead. The message is then read without reflection, under the options of your `JsonSerializerContext`:
+
+```csharp
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(ScheduleArrival))]
+[JsonSerializable(typeof(CloseBerth))]
+partial class HarborJson : JsonSerializerContext;
+
+BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system)
+    .EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.ScheduleArrival, HarborJson.Default.CloseBerth));
+```
+
+For the HOCON section, register the types when you create the actor system. A name in `message-types` that matches a registered type (by full name, with or without its assembly) is read through it; any other name falls back to reflection, which an AOT host refuses with a log line. Registering a type allows nothing by itself: only the names in `message-types` are sent.
+
+```csharp
+var setup = BootstrapSetup.Create().WithConfig(config)
+    .And(new BowireAkkaSetup(HarborJson.Default.ScheduleArrival));
+var system = ActorSystem.Create("Harbor", setup);
+```
+
 A request names a concrete actor, one of the listed types, and the message as JSON:
 
 ```json

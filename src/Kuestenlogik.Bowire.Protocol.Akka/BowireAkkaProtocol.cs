@@ -303,29 +303,26 @@ public sealed class BowireAkkaProtocol : IBowireProtocol
         if (timeout == 0)
         {
             target.Selection.Tell(target.Message, ActorRefs.NoSender);
-            return Result(new { sent = true, path = target.Path }, "OK");
+            return Result(JsonSerializer.Serialize(new TellSent(true, target.Path), TellJson.Default.TellSent), "OK");
         }
 
         try
         {
             var reply = await target.Selection.Ask<object>(target.Message, TimeSpan.FromMilliseconds(timeout), ct).ConfigureAwait(false);
-            return Result(new
-            {
-                sent = true,
-                path = target.Path,
-                reply = new TellReply(target.Path, reply.GetType().FullName ?? "<null>", reply.ToString() ?? "",
-                    PayloadRenderer.Render(ext, reply, PayloadFormat.Auto), DateTime.UtcNow),
-            }, "OK");
+            var answer = new TellReply(target.Path, reply.GetType().FullName ?? "<null>", reply.ToString() ?? "",
+                PayloadRenderer.Render(ext, reply, PayloadFormat.Auto), DateTime.UtcNow);
+            return Result(JsonSerializer.Serialize(new TellAnswered(true, target.Path, answer, null), TellJson.Default.TellAnswered), "OK");
         }
         catch (AskTimeoutException)
         {
-            return Result(new { sent = true, path = target.Path, reply = (object?)null, note = $"No reply within {timeout} ms." }, "OK");
+            return Result(JsonSerializer.Serialize(
+                new TellAnswered(true, target.Path, null, $"No reply within {timeout} ms."), TellJson.Default.TellAnswered), "OK");
         }
 
-        InvokeResult Refused(string reason) => Result(new { refused = reason }, "refused");
+        InvokeResult Refused(string reason) => Result(JsonSerializer.Serialize(new TellRefusal(reason), TellJson.Default.TellRefusal), "refused");
 
-        InvokeResult Result(object response, string status) => new(
-            Response: JsonSerializer.Serialize(response),
+        InvokeResult Result(string response, string status) => new(
+            Response: response,
             DurationMs: watch.ElapsedMilliseconds,
             Status: status,
             Metadata: new Dictionary<string, string>(StringComparer.Ordinal));

@@ -1,0 +1,32 @@
+// Copyright 2026 Küstenlogik
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+
+namespace Kuestenlogik.Bowire.Protocol.Akka;
+
+/// <summary>A tell the policy refused, and why.</summary>
+internal sealed record TellRefusal([property: JsonPropertyName("refused")] string Refused);
+
+/// <summary>A tell that went out without waiting for a reply.</summary>
+internal sealed record TellSent(
+    [property: JsonPropertyName("sent")] bool Sent,
+    [property: JsonPropertyName("path")] string Path);
+
+/// <summary>A tell that waited for its reply: the reply, or null and a note when none came in time.</summary>
+internal sealed record TellAnswered(
+    [property: JsonPropertyName("sent")] bool Sent,
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("reply")] TellReply? Reply,
+    [property: JsonPropertyName("note"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note);
+
+/// <summary>
+/// What Tell answers, written without reflection (#90), so a trimmed or AOT
+/// host can send and read replies. The names are as they were written before:
+/// lower case for the envelope, the record's own for <see cref="TellReply"/>.
+/// </summary>
+[JsonSerializable(typeof(TellRefusal))]
+[JsonSerializable(typeof(TellSent))]
+[JsonSerializable(typeof(TellAnswered))]
+[JsonSerializable(typeof(TellReply))]
+internal sealed partial class TellJson : JsonSerializerContext;
