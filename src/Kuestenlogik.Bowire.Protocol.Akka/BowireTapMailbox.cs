@@ -107,12 +107,18 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
             try
             {
                 var msg = envelope.Message;
+                // A sender under /temp is an ask waiting for its reply (#104).
+                var correlation = AskRoles.CorrelationOf(envelope.Sender);
                 _extension.Publish(new TappedMessage(
                     Recipient: _ownerPath,
                     Sender: envelope.Sender?.Path?.ToString() ?? "<deadLetters>",
                     MessageType: msg?.GetType().FullName ?? "<null>",
                     Payload: msg?.ToString() ?? string.Empty,
-                    Timestamp: DateTime.UtcNow), msg);
+                    Timestamp: DateTime.UtcNow)
+                {
+                    CorrelationId = correlation,
+                    Role = correlation is null ? null : AskRoles.Ask,
+                }, msg);
             }
             catch
             {

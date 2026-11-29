@@ -37,6 +37,9 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
     /// <summary>Method name for sending into the actor system (#32) — listed only when the host allows it.</summary>
     public const string TellMethodName = "Tell";
 
+    /// <summary>Method name for asking an actor and waiting for its reply (#104) — listed only when the host allows Tell.</summary>
+    public const string AskMethodName = "Ask";
+
     /// <summary>Method name for the mailbox view (#28).</summary>
     public const string MailboxesMethodName = "Mailboxes";
 
@@ -170,7 +173,11 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
 
         List<BowireMethodInfo> methods = [monitor, throughput, mailboxes, TypesMethod()];
         var policy = _system is ExtendedActorSystem system ? BowireAkkaExtensionProvider.Instance.Apply(system).TellPolicy : null;
-        if (policy is not null) methods.Add(TellMethod(policy));
+        if (policy is not null)
+        {
+            methods.Add(TellMethod(policy));
+            methods.Add(AskMethod(policy));
+        }
         List<BowireServiceInfo> services =
         [
             new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods),
@@ -203,6 +210,9 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
 
         if (string.Equals(method, TellMethodName, StringComparison.Ordinal))
             return TellOnceAsync(jsonMessages, ct);
+
+        if (string.Equals(method, AskMethodName, StringComparison.Ordinal))
+            return AskOnceAsync(jsonMessages, ct);
 
         if (string.Equals(method, TypesMethodName, StringComparison.Ordinal) && _system is ExtendedActorSystem seen)
         {
@@ -351,25 +361,18 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
         }
         catch (JsonException) { /* Resolve accepted it; nothing more to read */ }
 
-        extension.AuditTell(target);
         if (timeout == 0)
         {
+            extension.AuditTell(target);
             target.Selection.Tell(target.Message, ActorRefs.NoSender);
             return Result(JsonSerializer.Serialize(new TellSent(true, target.Path), TellJson.Default.TellSent), "OK");
         }
 
-        try
-        {
-            var reply = await target.Selection.Ask<object>(target.Message, TimeSpan.FromMilliseconds(timeout), ct).ConfigureAwait(false);
-            var answer = new TellReply(target.Path, reply.GetType().FullName ?? "<null>", reply.ToString() ?? "",
-                PayloadRenderer.Render(ext, reply, PayloadFormat.Auto), DateTime.UtcNow);
-            return Result(JsonSerializer.Serialize(new TellAnswered(true, target.Path, answer, null), TellJson.Default.TellAnswered), "OK");
-        }
-        catch (AskTimeoutException)
-        {
-            return Result(JsonSerializer.Serialize(
-                new TellAnswered(true, target.Path, null, $"No reply within {timeout} ms."), TellJson.Default.TellAnswered), "OK");
-        }
+        // Waiting for the reply is an ask, paired in the tap like Tap/Ask's (#104).
+        var asked = await AskGateway.AskAsync(ext, extension, target, timeout, ct).ConfigureAwait(false);
+        return Result(JsonSerializer.Serialize(
+            new TellAnswered(true, target.Path, asked.Reply, asked.TimedOut ? $"No reply within {timeout} ms." : null),
+            TellJson.Default.TellAnswered), "OK");
 
         InvokeResult Refused(string reason) => Result(JsonSerializer.Serialize(new TellRefusal(reason), TellJson.Default.TellRefusal), "refused");
 
@@ -379,6 +382,67 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
             Status: status,
             Metadata: new Dictionary<string, string>(StringComparer.Ordinal));
     }
+
+    /// <summary>
+    /// One ask (#104): the message goes out under the Tell policy, and the
+    /// answer is the reply or the timeout, with the round trip and the
+    /// correlation the tap shows on both sides.
+    /// </summary>
+    private async Task<InvokeResult> AskOnceAsync(List<string> jsonMessages, CancellationToken ct)
+    {
+        var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : "{}";
+        if (_system is not ExtendedActorSystem ext)
+            return Answer(JsonSerializer.Serialize(new TellRefusal("No actor system is attached."), TellJson.Default.TellRefusal), "refused", 0);
+        var extension = BowireAkkaExtensionProvider.Instance.Apply(ext);
+        var (target, refusal) = TellGateway.Resolve(ext, extension.TellPolicy, body);
+        if (target is null)
+            return Answer(JsonSerializer.Serialize(new TellRefusal(refusal!), TellJson.Default.TellRefusal), "refused", 0);
+
+        int timeout;
+        using (var doc = JsonDocument.Parse(body)) timeout = AskGateway.Timeout(doc.RootElement, "timeoutMs");
+        var answer = await AskGateway.AskAsync(ext, extension, target, timeout, ct).ConfigureAwait(false);
+        return Answer(JsonSerializer.Serialize(answer, TellJson.Default.AskAnswer), answer.TimedOut ? "Timeout" : "OK", (long)answer.RoundTripMs);
+
+        static InvokeResult Answer(string response, string status, long ms) => new(
+            Response: response,
+            DurationMs: ms,
+            Status: status,
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal));
+    }
+
+    /// <summary>Tap/Ask as the host's policy allows it: the same fields as Tell, a timeout instead of a channel.</summary>
+    private static BowireMethodInfo AskMethod(TellPolicy policy) => new(
+        Name: AskMethodName,
+        FullName: $"{TapServiceName}/{AskMethodName}",
+        ClientStreaming: false,
+        ServerStreaming: false,
+        InputType: new BowireMessageInfo("AskRequest", $"{TapServiceName}.AskRequest",
+        [
+            new BowireFieldInfo("path", 1, "string", "required", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+            {
+                Required = true,
+                Description = $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}.",
+            },
+            new BowireFieldInfo("messageType", 2, "enum", "required", IsMap: false, IsRepeated: false, MessageType: null,
+                EnumValues: [.. policy.MessageTypes.Keys.Order(StringComparer.Ordinal).Select((name, i) => new BowireEnumValue(name, i))])
+            {
+                Required = true,
+                Description = "The message type; the host lists which ones may be sent.",
+            },
+            new BowireFieldInfo("message", 3, "object", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+            {
+                Description = "The message as JSON, deserialized into the chosen type.",
+            },
+            new BowireFieldInfo("timeoutMs", 4, "int32", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+            {
+                Description = $"How long to wait for the reply (1-{AskGateway.MaxTimeoutMs}, default {AskGateway.DefaultTimeoutMs}).",
+            },
+        ]),
+        OutputType: new BowireMessageInfo("AskAnswer", $"{TapServiceName}.AskAnswer", []),
+        MethodType: "Unary")
+    {
+        Summary = "Send a message to an actor and wait for its reply: the reply or the timeout, the round trip, and the pair marked in the message stream.",
+    };
 
     /// <summary>
     /// One tell from a type's own form (#105): the form's body is the path,

@@ -71,6 +71,7 @@ public sealed class ManualEntryTests : IAsyncLifetime
             ["Lifecycle/Events"] = "ServerStreaming",
             ["Lifecycle/Restarts"] = "Unary",
             ["Log/Events"] = "ServerStreaming",
+            ["Tap/Ask"] = "Unary",
             ["Tap/Tell"] = "Duplex",
         }, Kinds(forms["akka"]));
     }

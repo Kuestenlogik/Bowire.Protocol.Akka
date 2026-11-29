@@ -443,11 +443,49 @@ public sealed class BowireAkkaExtension : IExtension
     internal IReadOnlyList<(string Name, long Count)> ObservedTypes() =>
         [.. _observed.Select(e => (e.Key, e.Value)).OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal)];
 
+    /// <summary>
+    /// The reply to a workbench ask, into the tap (#104). It went to the ask's
+    /// temporary actor, which has no mailbox to tap, so the ask reports it.
+    /// </summary>
+    internal void PublishAskReply(string correlationId, string from, object reply)
+    {
+        try
+        {
+            Publish(new TappedMessage(
+                Recipient: correlationId,
+                Sender: from,
+                MessageType: reply.GetType().FullName ?? "<null>",
+                Payload: reply.ToString() ?? string.Empty,
+                Timestamp: DateTime.UtcNow)
+            {
+                CorrelationId = correlationId,
+                Role = AskRoles.Reply,
+            }, reply);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A reply that cannot be shown does not fail the ask.
+        }
+    }
+
     internal void PublishDeadLetter(DeadLetter deadLetter)
     {
         try
         {
             var msg = deadLetter.Message;
+            // An ask's dead letters still belong to it (#104). A reply that came
+            // after the ask gave up is passed on by its expired temporary actor,
+            // which names itself as the sender and dead letters as the
+            // recipient; one addressed to the temporary actor is a reply as
+            // well. A request from a temporary actor that found nobody is the ask.
+            string? correlation, role = AskRoles.Reply;
+            if (AskRoles.CorrelationOf(deadLetter.Recipient) is { } toAsk) correlation = toAsk;
+            else if (AskRoles.CorrelationOf(deadLetter.Sender) is { } fromAsk)
+            {
+                correlation = fromAsk;
+                if (!System.DeadLetters.Equals(deadLetter.Recipient)) role = AskRoles.Ask;
+            }
+            else correlation = null;
             Publish(new TappedMessage(
                 Recipient: _deadLetterPath,
                 // Same marker the mailbox tap uses for "no sender" (#34), so the
@@ -456,7 +494,11 @@ public sealed class BowireAkkaExtension : IExtension
                 MessageType: msg?.GetType().FullName ?? "<null>",
                 Payload: msg?.ToString() ?? string.Empty,
                 Timestamp: DateTime.UtcNow,
-                IsDeadLetter: true), msg);
+                IsDeadLetter: true)
+            {
+                CorrelationId = correlation,
+                Role = correlation is null ? null : role,
+            }, msg);
         }
         catch
         {

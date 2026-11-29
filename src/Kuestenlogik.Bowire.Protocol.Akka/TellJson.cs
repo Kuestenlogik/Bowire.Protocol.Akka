@@ -35,5 +35,6 @@ internal sealed record ObservedType(
 [JsonSerializable(typeof(TellSent))]
 [JsonSerializable(typeof(TellAnswered))]
 [JsonSerializable(typeof(TellReply))]
+[JsonSerializable(typeof(AskAnswer))]
 [JsonSerializable(typeof(List<ObservedType>))]
 internal sealed partial class TellJson : JsonSerializerContext;

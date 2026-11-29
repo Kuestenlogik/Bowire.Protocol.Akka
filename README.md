@@ -232,6 +232,16 @@ What the policy decides is all that is decided:
 
 The tells come from an actor created for the channel, so a reply to `Sender` arrives in the channel rather than in dead letters.
 
+#### Ask: send and wait for the reply
+
+`Tap/Ask` sends one message under the same policy and waits for the reply:
+
+```json
+{ "path": "/user/harbor-master", "messageType": "Harbor.Messages.ScheduleArrival", "message": { "shipId": 7 }, "timeoutMs": 5000 }
+```
+
+The answer is the reply, or `timedOut: true` with status `Timeout`. Either way it includes the round trip in milliseconds and the `correlationId` under which the message stream shows request and reply as a pair (see [the envelope](#the-envelope)). `timeoutMs` is 1–30000 and defaults to 5000. A reply that comes after the timeout still shows up in the stream, as a dead letter with the same correlation.
+
 #### A form per message type
 
 With Tell allowed, discovery also lists a **Tell** service. Each allowed type is one of its methods, and its form has the type's fields: names as the JSON carries them, after your context's naming policy; enums as a choice where the type is written by name; nested types as nested forms; lists as repeated fields. Only the path and the reply timeout are left to fill in around it. The form sends exactly its own type; the gateway checks it like any other tell. Two allowed types with the same name appear under their full names.
@@ -291,6 +301,14 @@ Each observation is a `TappedMessage`, serialized to JSON:
 The tap sees the message before anything serializes it — inside one process Akka never does — so protobuf or Hyperion bindings need no decoding; they only matter for `akka`, which shows what they would send.
 
 Rendering happens inside the sender's `Tell`, so it only happens while somebody asked for it, and once per message and format however many readers did. A message that will not render in the chosen format, or whose JSON is above 256 KB, has `PayloadJson: null` and is delivered as usual.
+
+A message that is part of an ask also carries `CorrelationId` and `Role`. The correlation is the path of the temporary actor Akka creates for each ask. `Role` is `ask` on the request, whose sender is that actor, and `reply` on the answer:
+
+```json
+{ "Recipient": "akka://Harbor/user/harbor-master", "Sender": "akka://Harbor/temp/c", "MessageType": "...", "Payload": "...", "CorrelationId": "akka://Harbor/temp/c", "Role": "ask" }
+```
+
+Requests are marked for every ask, also between actors inside the system, as long as the asked actor is tapped. A reply goes to the temporary actor, which has no mailbox to tap. The tap therefore sees the reply to an ask from the workbench (`Tap/Ask`, or `Tap/Tell` with `replyTimeoutMs`) and a reply that came too late, which ends up in dead letters. It does not see the reply to an ask inside the system that was answered in time.
 
 ## Sample
 

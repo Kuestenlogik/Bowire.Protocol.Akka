@@ -83,6 +83,13 @@ public static class AkkaManualEntry
             Description = "The actor system's own log events as they are logged, from a level up, by source and actor path.",
             BodyExample = """{ "minLevel": "Info", "sources": [], "paths": ["/user/*"] }""",
         },
+        new BowireManualCallKind("ask", "Ask", "Unary")
+        {
+            Service = Tap,
+            Method = BowireAkkaProtocol.AskMethodName,
+            Description = "Send a message and wait for the reply, with the round trip; only types and actors the host allows.",
+            BodyExample = """{ "path": "/user/dock-1", "messageType": "Harbor.Messages.ScheduleArrival", "message": {}, "timeoutMs": 5000 }""",
+        },
         new BowireManualCallKind("tell", "Tell", "Duplex")
         {
             Service = Tap,
