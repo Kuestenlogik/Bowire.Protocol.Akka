@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Akka.Actor;
 using Akka.Configuration;
 using Kuestenlogik.Bowire;
+using Kuestenlogik.Bowire.Protocol.Akka;
 using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
 
 // Three-actor harbour workflow that streams every message into the
@@ -21,6 +22,7 @@ using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
 //   1. Open http://localhost:5080/bowire
 //   2. Pick the "Akka.NET" protocol tab
 //   3. Stream the Tap → MonitorMessages method
+//   4. Or schedule an arrival yourself: Tell → ScheduleArrival
 
 // Wire BowireTapMailbox as the global default — every actor created
 // after this lands in the Bowire stream automatically, including
@@ -49,6 +51,11 @@ var crane = system.ActorOf(CraneActor.Build(), "crane-A1");
 var master = system.ActorOf(HarborMasterActor.Build(), "harbor-master");
 var dock = system.ActorOf(DockActor.Build(crane, master), "dock-1");
 master.Tell(new BindDock(dock));
+
+// The workbench may schedule an arrival at the harbour master itself: the
+// Tell service offers a ScheduleArrival form, built from HarborJson.
+BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system)
+    .EnableTell(TellPolicy.For(["/user/harbor-master"], HarborJson.Default.ScheduleArrival));
 
 // Background scheduler — random ship every 2 s.
 _ = Task.Run(async () =>
