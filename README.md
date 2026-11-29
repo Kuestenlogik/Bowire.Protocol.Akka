@@ -176,6 +176,12 @@ What the policy decides is all that is decided:
 
 The tells come from an actor created for the channel, so a reply to `Sender` arrives in the channel rather than in dead letters.
 
+#### A form per message type
+
+With Tell allowed, discovery also lists a **Tell** service. Each allowed type is one of its methods, and its form has the type's fields: names as the JSON carries them, after your context's naming policy; enums as a choice where the type is written by name; nested types as nested forms; lists as repeated fields. Only the path and the reply timeout are left to fill in around it. The form sends exactly its own type; the gateway checks it like any other tell. Two allowed types with the same name appear under their full names.
+
+`Tap/Types` lists the message types the tap has seen while somebody watched, how often, and whether Tell allows each. That shows what flows through the system even where nothing may be sent.
+
 ## Standalone: attach the bowire CLI to a running cluster
 
 Everything above runs embedded — the workbench inside the host. To watch a cluster from the standalone `bowire` CLI instead, add the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Remote`** (it brings Akka.Cluster.Tools; embedded-only users don't need it).

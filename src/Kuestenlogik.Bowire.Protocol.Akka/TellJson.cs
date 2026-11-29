@@ -20,6 +20,12 @@ internal sealed record TellAnswered(
     [property: JsonPropertyName("reply")] TellReply? Reply,
     [property: JsonPropertyName("note"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note);
 
+/// <summary>A message type the tap has seen (#105): how often, and whether Tell may send it.</summary>
+internal sealed record ObservedType(
+    [property: JsonPropertyName("type")] string Type,
+    [property: JsonPropertyName("count")] long Count,
+    [property: JsonPropertyName("tellAllowed")] bool TellAllowed);
+
 /// <summary>
 /// What Tell answers, written without reflection (#90), so a trimmed or AOT
 /// host can send and read replies. The names are as they were written before:
@@ -29,4 +35,5 @@ internal sealed record TellAnswered(
 [JsonSerializable(typeof(TellSent))]
 [JsonSerializable(typeof(TellAnswered))]
 [JsonSerializable(typeof(TellReply))]
+[JsonSerializable(typeof(List<ObservedType>))]
 internal sealed partial class TellJson : JsonSerializerContext;

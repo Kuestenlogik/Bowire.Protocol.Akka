@@ -4,7 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using Akka.Actor;
 using Akka.Event;
@@ -134,13 +134,13 @@ public sealed class BowireAkkaExtension : IExtension
             if (!config.HasPath("bowire.akka.tell")) return null;
             var paths = config.GetStringList("bowire.akka.tell.paths") ?? [];
             var registered = system.Settings.Setup.Get<BowireAkkaSetup>();
-            var types = new List<(Type, Func<JsonElement, object?>)>();
+            var types = new List<JsonTypeInfo>();
             foreach (var name in config.GetStringList("bowire.akka.tell.message-types") ?? [])
             {
                 // A type the host registered with its JSON type info first (#90);
                 // reflection only for a name it did not register.
                 if (registered.HasValue && registered.Value.Find(name) is { } info)
-                    types.Add((info.Type, TellPolicy.Reader(info)));
+                    types.Add(info);
                 else if (!RuntimeFeature.IsDynamicCodeSupported)
                     system.Log.Warning("Bowire: tell message type '{0}' is not registered through BowireAkkaSetup, and this host cannot read it by reflection; it is not allowed.", name);
                 else if (ByReflection(name) is { } entry)
@@ -153,7 +153,7 @@ public sealed class BowireAkkaExtension : IExtension
                 system.Log.Warning("Bowire: bowire.akka.tell allows no path or no type; Tell stays off.");
                 return null;
             }
-            var policy = TellPolicy.FromReaders(paths, types);
+            var policy = TellPolicy.FromTypeInfos(paths, types);
             system.Log.Warning("Bowire: the workbench may send {0} to {1}.",
                 string.Join(", ", policy.MessageTypes.Keys), string.Join(", ", policy.Paths));
             return policy;
@@ -180,8 +180,8 @@ public sealed class BowireAkkaExtension : IExtension
     [UnconditionalSuppressMessage("Trimming", "IL2057:UnrecognizedTypeName",
         Justification = "As above: a type named in configuration. https://github.com/Kuestenlogik/Bowire.Protocol.Akka/issues/90")]
     [RequiresDynamicCode("Reads the type by reflection; the caller checks RuntimeFeature.IsDynamicCodeSupported.")]
-    private static (Type, Func<JsonElement, object?>)? ByReflection(string name) =>
-        Type.GetType(name, throwOnError: false) is { } type ? (type, TellPolicy.ReflectionReader(type)) : null;
+    private static JsonTypeInfo? ByReflection(string name) =>
+        Type.GetType(name, throwOnError: false) is { } type ? TellPolicy.ReflectionTypeInfo(type) : null;
 
     /// <summary>
     /// True when at least one Bowire subscriber is listening — to the
@@ -368,6 +368,8 @@ public sealed class BowireAkkaExtension : IExtension
             snapshot = _subscribers.Count == 0 ? [] : _subscribers.ToArray();
             counters = _counters.Count == 0 ? [] : _counters.ToArray();
         }
+        // Only while somebody watches, like everything else here (#105).
+        if (!msg.IsDeadLetter) RecordType(msg.MessageType);
         // Counted before the channels, which may drop: the throughput is what
         // the tap saw, not what a reader managed to keep up with.
         foreach (var counter in counters)
@@ -409,6 +411,21 @@ public sealed class BowireAkkaExtension : IExtension
     /// broken <see cref="object.ToString"/> on a payload must never break
     /// the listener actor.
     /// </summary>
+    /// <summary>How many distinct message types are remembered; one more is not counted.</summary>
+    internal const int MaxObservedTypes = 1000;
+
+    private readonly ConcurrentDictionary<string, long> _observed = new(StringComparer.Ordinal);
+
+    private void RecordType(string type)
+    {
+        if (_observed.ContainsKey(type) || _observed.Count < MaxObservedTypes)
+            _observed.AddOrUpdate(type, 1, (_, count) => count + 1);
+    }
+
+    /// <summary>The message types the tap has seen while somebody watched, most frequent first (#105).</summary>
+    internal IReadOnlyList<(string Name, long Count)> ObservedTypes() =>
+        [.. _observed.Select(e => (e.Key, e.Value)).OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal)];
+
     internal void PublishDeadLetter(DeadLetter deadLetter)
     {
         try

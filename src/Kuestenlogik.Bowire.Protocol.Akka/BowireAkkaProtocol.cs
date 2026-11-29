@@ -37,6 +37,15 @@ public sealed class BowireAkkaProtocol : IBowireProtocol
     /// <summary>Method name for the mailbox view (#28).</summary>
     public const string MailboxesMethodName = "Mailboxes";
 
+    /// <summary>Method name for the message types the tap has seen (#105).</summary>
+    public const string TypesMethodName = "Types";
+
+    /// <summary>
+    /// Service of one form per allowed message type (#105): its methods are
+    /// the types, each with the type's fields. Listed only when the host allows Tell.
+    /// </summary>
+    public const string TellServiceName = "Tell";
+
     private const int DefaultHead = 5;
     private const int MaxHead = 100;
 
@@ -153,19 +162,17 @@ public sealed class BowireAkkaProtocol : IBowireProtocol
             Summary = "Depth and the next queued messages of each tap mailbox, without taking any off.",
         };
 
-        List<BowireMethodInfo> methods = [monitor, throughput, mailboxes];
-        if (_system is ExtendedActorSystem system
-            && BowireAkkaExtensionProvider.Instance.Apply(system).TellPolicy is { } policy)
-        {
-            methods.Add(TellMethod(policy));
-        }
+        List<BowireMethodInfo> methods = [monitor, throughput, mailboxes, TypesMethod()];
+        var policy = _system is ExtendedActorSystem system ? BowireAkkaExtensionProvider.Instance.Apply(system).TellPolicy : null;
+        if (policy is null)
+            return Task.FromResult<List<BowireServiceInfo>>([new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods)]);
 
-        var service = new BowireServiceInfo(
-            Name: TapServiceName,
-            Package: Id,
-            Methods: methods);
-
-        return Task.FromResult<List<BowireServiceInfo>>([service]);
+        methods.Add(TellMethod(policy));
+        return Task.FromResult<List<BowireServiceInfo>>(
+        [
+            new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods),
+            new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)),
+        ]);
     }
 
     /// <inheritdoc />
@@ -174,8 +181,28 @@ public sealed class BowireAkkaProtocol : IBowireProtocol
         List<string> jsonMessages, bool showInternalServices,
         Dictionary<string, string>? metadata = null, CancellationToken ct = default)
     {
+        if (string.Equals(service, TellServiceName, StringComparison.Ordinal))
+            return TellTypedAsync(method, jsonMessages, ct);
+
         if (string.Equals(method, TellMethodName, StringComparison.Ordinal))
             return TellOnceAsync(jsonMessages, ct);
+
+        if (string.Equals(method, TypesMethodName, StringComparison.Ordinal) && _system is ExtendedActorSystem seen)
+        {
+            var extension = BowireAkkaExtensionProvider.Instance.Apply(seen);
+            var allowed = extension.TellPolicy?.MessageTypes;
+            var types = extension.ObservedTypes()
+                .Select(t => new ObservedType(t.Name, t.Count, allowed?.ContainsKey(t.Name) == true))
+                .ToList();
+            return Task.FromResult(new InvokeResult(
+                Response: JsonSerializer.Serialize(types, TellJson.Default.ListObservedType),
+                DurationMs: 0,
+                Status: "OK",
+                Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["types"] = types.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                }));
+        }
 
         if (string.Equals(method, MailboxesMethodName, StringComparison.Ordinal) && _system is ExtendedActorSystem ext)
         {
@@ -327,6 +354,105 @@ public sealed class BowireAkkaProtocol : IBowireProtocol
             Status: status,
             Metadata: new Dictionary<string, string>(StringComparer.Ordinal));
     }
+
+    /// <summary>
+    /// One tell from a type's own form (#105): the form's body is the path,
+    /// the message and the reply timeout; the type is the method.
+    /// </summary>
+    private Task<InvokeResult> TellTypedAsync(string method, List<string> jsonMessages, CancellationToken ct)
+    {
+        var policy = _system is ExtendedActorSystem ext ? BowireAkkaExtensionProvider.Instance.Apply(ext).TellPolicy : null;
+        var typeName = policy is null ? null : FormNames(policy).FirstOrDefault(n => n.Method == method).Type;
+        var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : "{}";
+        // The gateway decides as for any tell; an unknown method is an unknown type there.
+        return TellOnceAsync([TellRequest(body, typeName ?? method)], ct);
+    }
+
+    /// <summary>A form's body as a Tap/Tell request: the same fields, and the type the form is for.</summary>
+    internal static string TellRequest(string formBody, string messageType)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("messageType", messageType);
+            try
+            {
+                using var doc = JsonDocument.Parse(formBody);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var property in doc.RootElement.EnumerateObject())
+                    {
+                        if (property.NameEquals("messageType")) continue;
+                        property.WriteTo(writer);
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Nothing to carry over: the gateway refuses a request without a path.
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>
+    /// The method name of each allowed type in the Tell service: its own name,
+    /// or its full name where two allowed types share one.
+    /// </summary>
+    internal static List<(string Method, string Type)> FormNames(TellPolicy policy) =>
+        [.. policy.MessageTypes
+            .GroupBy(t => MessageForm.TypeName(t.Value), StringComparer.Ordinal)
+            .SelectMany(g => g.Count() == 1
+                ? [(g.Key, g.Single().Key)]
+                : g.Select(t => (t.Key, t.Key)))
+            .OrderBy(t => t.Item1, StringComparer.Ordinal)];
+
+    /// <summary>The Tell service's methods: one unary method per allowed type, its form built from the type's JSON type info.</summary>
+    private static List<BowireMethodInfo> TellFormMethods(TellPolicy policy) =>
+        [.. FormNames(policy).Select(n => TypedTellMethod(policy, n.Method, n.Type))];
+
+    private static BowireMethodInfo TypedTellMethod(TellPolicy policy, string method, string type) => new(
+        Name: method,
+        FullName: $"{TellServiceName}/{method}",
+        ClientStreaming: false,
+        ServerStreaming: false,
+        InputType: new BowireMessageInfo($"Tell{MessageForm.TypeName(policy.MessageTypes[type])}", $"{TellServiceName}.{method}",
+        [
+            new BowireFieldInfo("path", 1, "string", "required", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+            {
+                Required = true,
+                Description = $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}.",
+            },
+            new BowireFieldInfo("message", 2, "message", "optional", IsMap: false, IsRepeated: false,
+                MessageType: MessageForm.Of(policy.TypeInfo(type)), EnumValues: null)
+            {
+                Description = $"The {type} to send.",
+            },
+            new BowireFieldInfo("replyTimeoutMs", 3, "int32", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+            {
+                Description = "Wait this long for a reply (0-30000, default 0 = don't wait).",
+            },
+        ]),
+        OutputType: new BowireMessageInfo("TellReply", $"{TapServiceName}.TellReply", []),
+        MethodType: "Unary")
+    {
+        Summary = $"Send a {type} to an actor the host allows; with replyTimeoutMs, wait for its reply.",
+    };
+
+    /// <summary>The message types the tap has seen, read-only (#105).</summary>
+    private static BowireMethodInfo TypesMethod() => new(
+        Name: TypesMethodName,
+        FullName: $"{TapServiceName}/{TypesMethodName}",
+        ClientStreaming: false,
+        ServerStreaming: false,
+        InputType: new BowireMessageInfo("TypesRequest", $"{TapServiceName}.TypesRequest", []),
+        OutputType: new BowireMessageInfo("ObservedType", $"{TapServiceName}.ObservedType", []),
+        MethodType: "Unary")
+    {
+        Summary = "The message types the tap has seen while someone watched, how often, and whether Tell allows each.",
+    };
 
     /// <summary>
     /// The Tell method as the host's policy allows it: the message types to

@@ -70,7 +70,7 @@ public sealed class TellTests
         using var _s = system;
         ext.EnableTell(Docks);
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);
-        var tell = Assert.Single(services).Methods.Single(m => m.Name == BowireAkkaProtocol.TellMethodName);
+        var tell = services.Single(s => s.Name == BowireAkkaProtocol.TapServiceName).Methods.Single(m => m.Name == BowireAkkaProtocol.TellMethodName);
         Assert.True(tell.ClientStreaming && tell.ServerStreaming);
         var types = tell.InputType.Fields.Single(f => f.Name == "messageType").EnumValues!;
         Assert.Equal([typeof(PortCall).FullName], types.Select(t => t.Name));

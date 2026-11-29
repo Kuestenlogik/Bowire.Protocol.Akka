@@ -38,10 +38,12 @@ public sealed class TellPolicy
     private const string ReflectionReason =
         "Reads each message type by reflection. In a trimmed or AOT host, list the types with their source-generated JsonTypeInfo through TellPolicy.For.";
 
-    private static readonly JsonSerializerOptions WebOptions = new(JsonSerializerDefaults.Web);
+    // Built on first use by the reflection path only, so a host that lists its
+    // types with their type info never creates a reflection resolver.
+    private static JsonSerializerOptions? s_reflectionOptions;
 
     private readonly Regex[] _paths;
-    private readonly Dictionary<string, Func<JsonElement, object?>> _readers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsonTypeInfo> _infos = new(StringComparer.Ordinal);
 
     /// <summary>Path patterns of the actors that may be told something.</summary>
     public IReadOnlyList<string> Paths { get; }
@@ -57,19 +59,20 @@ public sealed class TellPolicy
     [RequiresUnreferencedCode(ReflectionReason)]
     [RequiresDynamicCode(ReflectionReason)]
     public TellPolicy(IEnumerable<string> paths, IEnumerable<Type> messageTypes)
-        : this(paths, ReflectionEntries(messageTypes), nameof(messageTypes))
+        : this(paths, ReflectionTypeInfos(messageTypes), nameof(messageTypes))
     {
     }
 
-    private TellPolicy(IEnumerable<string> paths, IEnumerable<(Type Type, Func<JsonElement, object?> Read)> entries, string typesParameter)
+    private TellPolicy(IEnumerable<string> paths, IEnumerable<JsonTypeInfo> infos, string typesParameter)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(infos, typesParameter);
         Paths = [.. paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct(StringComparer.Ordinal)];
         var types = new Dictionary<string, Type>(StringComparer.Ordinal);
-        foreach (var (type, read) in entries)
+        foreach (var info in infos)
         {
-            var name = type.FullName ?? type.Name;
-            if (types.TryAdd(name, type)) _readers[name] = read;
+            var name = info.Type.FullName ?? info.Type.Name;
+            if (types.TryAdd(name, info.Type)) _infos[name] = info;
         }
         MessageTypes = types;
         if (Paths.Count == 0) throw new ArgumentException("A tell policy needs at least one actor path pattern.", nameof(paths));
@@ -86,44 +89,42 @@ public sealed class TellPolicy
     /// AOT host.
     /// </summary>
     /// <exception cref="ArgumentException">No path or no type.</exception>
-    public static TellPolicy For(IEnumerable<string> paths, params IEnumerable<JsonTypeInfo> messageTypes)
-    {
-        ArgumentNullException.ThrowIfNull(messageTypes);
-        return new TellPolicy(paths, [.. messageTypes.Select(info => (info.Type, Reader(info)))], nameof(messageTypes));
-    }
+    public static TellPolicy For(IEnumerable<string> paths, params IEnumerable<JsonTypeInfo> messageTypes) =>
+        new(paths, [.. messageTypes ?? throw new ArgumentNullException(nameof(messageTypes))], nameof(messageTypes));
 
-    /// <summary>A policy from types already paired with their readers, as the HOCON section resolves them.</summary>
-    internal static TellPolicy FromReaders(IEnumerable<string> paths, IEnumerable<(Type Type, Func<JsonElement, object?> Read)> entries) =>
-        new(paths, entries, "message-types");
+    /// <summary>A policy from the type infos the HOCON section resolved.</summary>
+    internal static TellPolicy FromTypeInfos(IEnumerable<string> paths, IEnumerable<JsonTypeInfo> infos) =>
+        new(paths, infos, "message-types");
 
     internal bool AllowsPath(string pathFromRoot) => _paths.Any(p => p.IsMatch(pathFromRoot));
 
-    /// <summary>Read <paramref name="message"/> as the allowed type named <paramref name="name"/>.</summary>
-    internal object? Read(string name, JsonElement message) => _readers[name](message);
+    /// <summary>The JSON type info of the allowed type named <paramref name="name"/>: what it is read with, and what its form is built from.</summary>
+    internal JsonTypeInfo TypeInfo(string name) => _infos[name];
 
-    /// <summary>The reader for one source-generated type; a request without a message reads as <c>{}</c>.</summary>
-    internal static Func<JsonElement, object?> Reader(JsonTypeInfo info)
+    /// <summary>Read <paramref name="message"/> as the allowed type named <paramref name="name"/>; no message reads as <c>{}</c>.</summary>
+    internal object? Read(string name, JsonElement message)
     {
-        ArgumentNullException.ThrowIfNull(info);
-        return message => message.ValueKind == JsonValueKind.Undefined
+        var info = _infos[name];
+        return message.ValueKind == JsonValueKind.Undefined
             ? JsonSerializer.Deserialize("{}", info)
             : message.Deserialize(info);
     }
 
-    /// <summary>The reader for one type by reflection, with web defaults.</summary>
+    /// <summary>The JSON type info of <paramref name="type"/> by reflection, with web defaults.</summary>
     [RequiresUnreferencedCode(ReflectionReason)]
     [RequiresDynamicCode(ReflectionReason)]
-    internal static Func<JsonElement, object?> ReflectionReader(Type type) =>
-        message => message.ValueKind == JsonValueKind.Undefined
-            ? JsonSerializer.Deserialize("{}", type, WebOptions)
-            : message.Deserialize(type, WebOptions);
+    internal static JsonTypeInfo ReflectionTypeInfo(Type type)
+    {
+        s_reflectionOptions ??= new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        return s_reflectionOptions.GetTypeInfo(type);
+    }
 
     [RequiresUnreferencedCode(ReflectionReason)]
     [RequiresDynamicCode(ReflectionReason)]
-    private static (Type, Func<JsonElement, object?>)[] ReflectionEntries(IEnumerable<Type> messageTypes)
+    private static JsonTypeInfo[] ReflectionTypeInfos(IEnumerable<Type> messageTypes)
     {
         ArgumentNullException.ThrowIfNull(messageTypes);
-        return [.. messageTypes.Select(type => (type, ReflectionReader(type)))];
+        return [.. messageTypes.Distinct().Select(ReflectionTypeInfo)];
     }
 }
 
