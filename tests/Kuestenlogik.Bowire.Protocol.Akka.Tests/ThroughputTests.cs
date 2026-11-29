@@ -27,6 +27,9 @@ public sealed class ThroughputTests
     private static IActorRef Tapped(ActorSystem system, string name) =>
         system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), name);
 
+    private static IActorRef Echo(ActorSystem system) =>
+        system.ActorOf(Props.Create<EchoActor>().WithMailbox("akka.actor.bowire-tap"), "echo");
+
     // ---- the counter ----
 
     [Fact]
@@ -108,6 +111,79 @@ public sealed class ThroughputTests
         Assert.False(ext.HasSubscribers);
     }
 
+    [Fact]
+    public async Task Counting_Alone_Never_Renders_A_Message()
+    {
+        using var system = ActorSystem.Create("tp-norender", ConfigurationFactory.ParseString(Named));
+        var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
+        var sink = Echo(system);
+        var counter = ext.StartCounting();
+        try
+        {
+            // The reply is the handshake: the message was enqueued, and counted, before.
+            var watched = new Rendered();
+            await sink.Ask<object>(watched, TestContext.Current.CancellationToken);
+            Assert.Equal(1, Assert.Single(counter.Drain(), c => c.Path == sink.Path.ToString()).Messages);
+            Assert.Equal(0, watched.Calls);
+
+            // With a reader there, the same message is rendered for it.
+            ext.Subscribe(out var token);
+            await sink.Ask<object>(watched, TestContext.Current.CancellationToken);
+            ext.Unsubscribe(token);
+            Assert.Equal(1, watched.Calls);
+        }
+        finally
+        {
+            ext.StopCounting(counter);
+        }
+    }
+
+    [Fact]
+    public async Task Readers_Coming_And_Going_Lose_No_Count()
+    {
+        using var system = ActorSystem.Create("tp-churn", ConfigurationFactory.ParseString(Named));
+        var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
+        var sink = Echo(system);
+        var counter = ext.StartCounting();
+        try
+        {
+            const int sent = 20_000;
+            using var done = new CancellationTokenSource();
+            var churn = Task.Run(() =>
+            {
+                while (!done.IsCancellationRequested)
+                {
+                    ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
+                    ext.Unsubscribe(token);
+                }
+            }, TestContext.Current.CancellationToken);
+            for (var i = 0; i < sent; i++) sink.Tell(i);
+            // The mailbox is first in, first out: the reply to the last means all are in.
+            await sink.Ask<object>("last", TestContext.Current.CancellationToken);
+            await done.CancelAsync();
+            await churn;
+
+            Assert.Equal(sent + 1, Assert.Single(counter.Drain(), c => c.Path == sink.Path.ToString()).Messages);
+        }
+        finally
+        {
+            ext.StopCounting(counter);
+        }
+        Assert.False(ext.HasSubscribers);
+    }
+
+    // Counts how often the tap turns it into text.
+    private sealed class Rendered
+    {
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
+        public override string ToString()
+        {
+            Interlocked.Increment(ref _calls);
+            return nameof(Rendered);
+        }
+    }
+
     // ---- the stream ----
 
     [Fact]
@@ -185,6 +261,14 @@ public sealed class ThroughputTests
     private sealed class SinkActor : UntypedActor
     {
         protected override void OnReceive(object message) { }
+    }
+
+    private sealed class EchoActor : UntypedActor
+    {
+        protected override void OnReceive(object message)
+        {
+            if (message is Rendered or string) Sender.Tell(true);
+        }
     }
 #pragma warning restore CA1812
 }

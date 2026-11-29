@@ -40,25 +40,35 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// </remarks>
 public sealed class BowireAkkaExtension : IExtension
 {
+    // Taken only when a reader or counter comes or goes, never per message.
     private readonly object _lock = new();
-    private readonly List<Subscriber> _subscribers = [];
 
     // A reader's channel and what it asked to see (#31). The filter is null
     // for "everything", so the common case costs no call.
     private sealed record Subscriber(Channel<TappedMessage> Channel, TapFilter? Filter, PayloadFormat Payload, bool Timings);
 
+    // Who is watching, as arrays that are never changed once set: a change
+    // builds new ones under _lock and swaps them in. A message reads each
+    // reference once and fans out to what it read; one that races a change
+    // goes to the readers before or after it, either is fine (#125).
+    private volatile Subscriber[] _subscribers = [];
+    private volatile Subscriber[] _timed = [];
+    private volatile ThroughputCounter[] _counters = [];
+
     // Read on every enqueue and dequeue of every tapped actor, so they are
-    // plain volatile reads, kept in step with the lists under _lock (#103).
+    // plain volatile reads, kept in step with the arrays (#103).
     private volatile bool _watching;
     private volatile bool _timing;
 
     // Called under _lock whenever a reader or counter comes or goes.
-    private void Recount()
+    private void Swap(Subscriber[] subscribers, ThroughputCounter[] counters)
     {
-        _watching = _subscribers.Count > 0 || _counters.Count > 0;
-        _timing = _counters.Count > 0 || _subscribers.Exists(s => s.Timings);
+        _subscribers = subscribers;
+        _timed = [.. subscribers.Where(s => s.Timings)];
+        _counters = counters;
+        _watching = subscribers.Length > 0 || counters.Length > 0;
+        _timing = counters.Length > 0 || _timed.Length > 0;
     }
-    private readonly List<ThroughputCounter> _counters = [];
     // Every live tap mailbox by owner path (#28). Filled at actor creation,
     // emptied at actor stop — nothing per message.
     private readonly ConcurrentDictionary<string, BowireTapMessageQueue> _mailboxes = new(StringComparer.Ordinal);
@@ -234,11 +244,7 @@ public sealed class BowireAkkaExtension : IExtension
     public ThroughputCounter StartCounting()
     {
         var counter = new ThroughputCounter();
-        lock (_lock)
-        {
-            _counters.Add(counter);
-            Recount();
-        }
+        lock (_lock) Swap(_subscribers, [.. _counters, counter]);
         // Dead letters count too, under the dead-letter path — the bridge is
         // what reports them, so it has to exist for a counter as for a reader.
         EnsureDeadLetterBridge();
@@ -291,11 +297,7 @@ public sealed class BowireAkkaExtension : IExtension
     /// <summary>Tear-down counterpart to <see cref="StartCounting"/>.</summary>
     public void StopCounting(ThroughputCounter counter)
     {
-        lock (_lock)
-        {
-            _counters.Remove(counter);
-            Recount();
-        }
+        lock (_lock) Swap(_subscribers, [.. _counters.Where(c => c != counter)]);
     }
 
     /// <summary>
@@ -336,11 +338,7 @@ public sealed class BowireAkkaExtension : IExtension
             SingleWriter = false,
         });
         var subscriber = new Subscriber(ch, filter is { IsEmpty: false } ? filter : null, payload, timings);
-        lock (_lock)
-        {
-            _subscribers.Add(subscriber);
-            Recount();
-        }
+        lock (_lock) Swap([.. _subscribers, subscriber], _counters);
         EnsureDeadLetterBridge();
         token = subscriber;
         return ch.Reader;
@@ -382,32 +380,22 @@ public sealed class BowireAkkaExtension : IExtension
     public void Unsubscribe(object token)
     {
         if (token is not Subscriber subscriber) return;
-        lock (_lock)
-        {
-            _subscribers.Remove(subscriber);
-            Recount();
-        }
+        lock (_lock) Swap([.. _subscribers.Where(s => s != subscriber)], _counters);
         subscriber.Channel.Writer.TryComplete();
     }
 
     /// <summary>
-    /// Called by <see cref="BowireTapMessageQueue.Enqueue"/> for every
-    /// tapped message. Fan-out: written to each subscriber's channel
-    /// without awaiting (drop-oldest takes care of slow consumers).
+    /// An observation the extension made itself: a dead letter or an ask's
+    /// reply. Fan-out: written to each subscriber's channel without awaiting
+    /// (drop-oldest takes care of slow consumers).
     /// </summary>
     /// <param name="msg">The observation.</param>
     /// <param name="original">The message itself, for a reader that wants it structured (#30).</param>
     internal void Publish(TappedMessage msg, object? original)
     {
-        // Snapshot under lock; write outside to keep the hot path short.
-        Subscriber[] snapshot;
-        ThroughputCounter[] counters;
-        lock (_lock)
-        {
-            if (_subscribers.Count == 0 && _counters.Count == 0) return;
-            snapshot = _subscribers.Count == 0 ? [] : _subscribers.ToArray();
-            counters = _counters.Count == 0 ? [] : _counters.ToArray();
-        }
+        var subscribers = _subscribers;
+        var counters = _counters;
+        if (subscribers.Length == 0 && counters.Length == 0) return;
         // Only while somebody watches, like everything else here (#105).
         if (!msg.IsDeadLetter) RecordType(msg.MessageType);
         // Counted before the channels, which may drop: the throughput is what
@@ -416,9 +404,48 @@ public sealed class BowireAkkaExtension : IExtension
         {
             counter.Record(msg.Recipient);
         }
+        FanOut(subscribers, msg, original);
+    }
+
+    /// <summary>
+    /// A message enqueued into the tapped mailbox of <paramref name="recipient"/>.
+    /// The observation is built only when a reader is there to get it: a
+    /// throughput view alone counts the message by path, without its
+    /// <see cref="object.ToString"/> or the sender's path (#125).
+    /// </summary>
+    internal void PublishEnqueue(string recipient, Envelope envelope)
+    {
+        var subscribers = _subscribers;
+        var counters = _counters;
+        if (subscribers.Length == 0 && counters.Length == 0) return;
+        var msg = envelope.Message;
+        var type = msg?.GetType().FullName ?? "<null>";
+        RecordType(type);
+        foreach (var counter in counters)
+        {
+            counter.Record(recipient);
+        }
+        if (subscribers.Length == 0) return;
+
+        // A sender under /temp is an ask waiting for its reply (#104).
+        var correlation = AskRoles.CorrelationOf(envelope.Sender);
+        FanOut(subscribers, new TappedMessage(
+            Recipient: recipient,
+            Sender: envelope.Sender?.Path?.ToString() ?? "<deadLetters>",
+            MessageType: type,
+            Payload: msg?.ToString() ?? string.Empty,
+            Timestamp: DateTime.UtcNow)
+        {
+            CorrelationId = correlation,
+            Role = correlation is null ? null : AskRoles.Ask,
+        }, msg);
+    }
+
+    private void FanOut(Subscriber[] subscribers, TappedMessage msg, object? original)
+    {
         // One rendering per format per message, made on first demand.
         TappedMessage?[]? rendered = null;
-        foreach (var subscriber in snapshot)
+        foreach (var subscriber in subscribers)
         {
             if (subscriber.Filter is { } filter)
             {
@@ -473,14 +500,8 @@ public sealed class BowireAkkaExtension : IExtension
     /// </summary>
     internal void PublishTiming(string path, Envelope envelope, double waitMs, double processingMs)
     {
-        Subscriber[] subscribers;
-        ThroughputCounter[] counters;
-        lock (_lock)
-        {
-            if (!_timing) return;
-            subscribers = _subscribers.Count == 0 ? [] : [.. _subscribers.Where(s => s.Timings)];
-            counters = _counters.Count == 0 ? [] : [.. _counters];
-        }
+        var subscribers = _timed;
+        var counters = _counters;
         foreach (var counter in counters) counter.RecordTiming(path, waitMs, processingMs);
         if (subscribers.Length == 0) return;
 

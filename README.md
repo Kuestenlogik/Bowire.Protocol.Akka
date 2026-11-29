@@ -314,6 +314,8 @@ With `"timings": true` in the `MonitorMessages` request, every message also come
 
 None of this costs anything while nobody watches. Timing begins when a throughput view or a reader with `timings` subscribes, and until then the tap mailbox queues messages exactly as Akka's own does. Measured with 2 million messages through one tapped actor and nobody watching: about 109 ns per message before timings existed and about 101 ns after. The check whether anybody watches no longer takes a lock, which more than pays for the rest.
 
+While somebody does watch, the tap takes no lock per message either: the list of readers and counters is replaced as a whole when one comes or goes, and each message reads it once. A throughput view with no message reader counts each message by its actor's path and never turns the message into text. With one throughput view open on the same benchmark, the cost fell from about 730 ns to about 495 ns per message; most of what remains is taking the times (#125).
+
 A message that is part of an ask also carries `CorrelationId` and `Role`. The correlation is the path of the temporary actor Akka creates for each ask. `Role` is `ask` on the request, whose sender is that actor, and `reply` on the answer:
 
 ```json

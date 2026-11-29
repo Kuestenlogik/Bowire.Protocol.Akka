@@ -12,7 +12,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Counting happens in <see cref="BowireAkkaExtension.Publish"/>, not by
+/// Counting happens where the tap sees the enqueue, not by
 /// reading the tap stream: that stream is a bounded channel that drops the
 /// oldest entries when a reader falls behind, so a counter fed from it would
 /// undercount exactly when the numbers matter — under load. Here every
