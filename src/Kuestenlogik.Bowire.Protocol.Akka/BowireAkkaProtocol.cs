@@ -119,6 +119,10 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
                 {
                     Description = "Also send each message as a JSON object (PayloadJson): none (default), auto (most readable), properties (public properties), fields (instance fields, private too), akka (what the configured serializer puts on the wire).",
                 },
+                new BowireFieldInfo("timings", 5, "bool", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+                {
+                    Description = "Also send a processed event per message once its actor has handled it, with WaitMs (in the mailbox) and ProcessingMs (handling it); default false.",
+                },
             ]),
             OutputType: new BowireMessageInfo("TappedMessage", $"{TapServiceName}.TappedMessage", []),
             MethodType: "ServerStreaming");
@@ -301,7 +305,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
             yield break;
         }
 
-        var reader = extension.Subscribe(ReadMonitorRequest(jsonMessages), ReadPayloadFormat(jsonMessages), out var token);
+        var reader = extension.Subscribe(ReadMonitorRequest(jsonMessages), ReadPayloadFormat(jsonMessages), ReadTimings(jsonMessages), out var token);
         try
         {
             await foreach (var tap in reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -618,6 +622,24 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
         }
     }
 
+    /// <summary>Whether a MonitorMessages request asks for a processed event per message (#103).</summary>
+    internal static bool ReadTimings(List<string> jsonMessages)
+    {
+        var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : null;
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("timings", out var t)
+                && t.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Path prefix, head size and filter from the request body; bad values fall back to the defaults.</summary>
     internal static (string? Path, int Head, bool NonEmptyOnly) ReadMailboxesRequest(List<string> jsonMessages)
     {
@@ -706,9 +728,9 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
                 // exactly that.
                 var seconds = clock.Elapsed.TotalSeconds;
                 clock.Restart();
-                var actors = counter.Drain()
-                    .Select(c => new ActorThroughput(c.Path, c.Messages, seconds > 0 ? c.Messages / seconds : 0, c.Total))
+                var actors = counter.DrainWithTimings(seconds)
                     .OrderByDescending(a => a.Messages)
+                    .ThenByDescending(a => a.Handled ?? 0)
                     .ThenBy(a => a.Path, StringComparer.Ordinal);
                 yield return new ThroughputSnapshot(
                     DateTime.UtcNow, seconds,

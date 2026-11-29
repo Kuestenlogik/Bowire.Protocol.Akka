@@ -114,6 +114,14 @@ The filter runs before your stream's buffer, not after it: under load the buffer
 }
 ```
 
+For tapped actors, each entry also says how long their messages waited and how long the actor took. `WaitAvgMs`/`WaitP95Ms` cover enqueue to dequeue, and `ProcessingAvgMs`/`ProcessingP95Ms` cover dequeue until the actor is done. `Handled` is the number of messages the actor handled in the interval. That answers whether an actor is slow because messages pile up or because each one takes long:
+
+```json
+{ "Path": "akka://Harbor/user/crane-A1", "Messages": 12, "PerSecond": 11.9, "Total": 340, "Handled": 12, "WaitAvgMs": 0.04, "WaitP95Ms": 0.11, "ProcessingAvgMs": 0.21, "ProcessingP95Ms": 0.65 }
+```
+
+The tap takes these times without the host doing anything. It reads the enqueue time and the dequeue time, and the actor counts as done when its mailbox next turns to the queue on the same thread. Akka's run loop does that after every message, either for the next one or, at the dispatcher's throughput limit, to check whether more are waiting. The p95 comes from up to 4096 timings per actor and interval, sampled evenly once there are more.
+
 The counts are taken where the tap sees the message, not from the message stream: that stream drops the oldest entries when its reader falls behind, and a figure read off it would be lowest exactly when an actor is busiest. Dead letters count under the dead-letter path. As with the message stream, nothing is counted while nobody watches.
 
 ### What is waiting in a mailbox
@@ -301,6 +309,10 @@ Each observation is a `TappedMessage`, serialized to JSON:
 The tap sees the message before anything serializes it — inside one process Akka never does — so protobuf or Hyperion bindings need no decoding; they only matter for `akka`, which shows what they would send.
 
 Rendering happens inside the sender's `Tell`, so it only happens while somebody asked for it, and once per message and format however many readers did. A message that will not render in the chosen format, or whose JSON is above 256 KB, has `PayloadJson: null` and is delivered as usual.
+
+With `"timings": true` in the `MonitorMessages` request, every message also comes a second time once its actor has handled it. That second event has `"Stage": "processed"`, `WaitMs` (time in the mailbox) and `ProcessingMs` (time the actor took), and leaves out `PayloadJson`. Without the flag, the stream is as before.
+
+None of this costs anything while nobody watches. Timing begins when a throughput view or a reader with `timings` subscribes, and until then the tap mailbox queues messages exactly as Akka's own does. Measured with 2 million messages through one tapped actor and nobody watching: about 109 ns per message before timings existed and about 101 ns after. The check whether anybody watches no longer takes a lock, which more than pays for the rest.
 
 A message that is part of an ask also carries `CorrelationId` and `Role`. The correlation is the path of the temporary actor Akka creates for each ask. `Role` is `ask` on the request, whose sender is that actor, and `reply` on the answer:
 

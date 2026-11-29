@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Dispatch;
@@ -38,21 +39,41 @@ public sealed class BowireTapMailbox : MailboxType, IProducesMessageQueue<Unboun
 
 /// <summary>
 /// An unbounded message queue that taps every enqueue into the system's
-/// <see cref="BowireAkkaExtension"/>. The dequeue path is unmodified — the
-/// tap is one-way (mailbox in only).
+/// <see cref="BowireAkkaExtension"/>, and, while somebody wants it, how long
+/// each message waited and how long its actor took (#103).
 /// </summary>
 /// <remarks>
+/// <para>
 /// It holds its own <see cref="ConcurrentQueue{T}"/> rather than wrapping
 /// <see cref="UnboundedMessageQueue"/>, because that one keeps its queue
 /// private and the mailbox view (#28) has to look at the head without taking
 /// anything off it. Akka's <see cref="UnboundedMessageQueue"/> is exactly this
 /// queue and these five members, so delivery behaves the same.
+/// </para>
+/// <para>
+/// The handling of a message ends where the mailbox next turns to its queue
+/// on the same thread: Akka's run loop dequeues, invokes the actor, and then
+/// either dequeues again or, at the dispatcher's throughput limit, asks
+/// <see cref="HasMessages"/> before it gives the thread back. Either call
+/// closes the message in flight. A call from another thread is not the run
+/// loop and closes nothing.
+/// </para>
 /// </remarks>
 internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQueueSemantics
 {
+    // While somebody wants timings, a message is queued inside this, with the
+    // time it was enqueued. Otherwise the queue holds the envelope as Akka's
+    // own does: a wider slot for every message would cost even when nobody
+    // looks, and the benchmark showed it (#103).
+    private sealed record Timed(object? Message, long EnqueuedAt);
+
+    // The message being handled: dequeued, its actor not yet done with it.
+    private sealed record InFlight(Envelope Envelope, long WaitTicks, long DequeuedAt, int Thread);
+
     private readonly ConcurrentQueue<Envelope> _queue = new();
     private readonly BowireAkkaExtension? _extension;
     private readonly string _ownerPath;
+    private InFlight? _inFlight;
 
     public BowireTapMessageQueue(IActorRef? owner, ActorSystem? system)
     {
@@ -74,7 +95,14 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
     internal string OwnerPath => _ownerPath;
 
     /// <inheritdoc />
-    public bool HasMessages => !_queue.IsEmpty;
+    public bool HasMessages
+    {
+        get
+        {
+            if (_inFlight is not null) Finish();
+            return !_queue.IsEmpty;
+        }
+    }
 
     /// <inheritdoc />
     public int Count => _queue.Count;
@@ -89,9 +117,9 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
     {
         var head = new List<Envelope>(Math.Min(count, 64));
         if (count <= 0) return head;
-        foreach (var envelope in _queue)
+        foreach (var queued in _queue)
         {
-            head.Add(envelope);
+            head.Add(Unwrap(queued));
             if (head.Count >= count) break;
         }
         return head;
@@ -101,7 +129,7 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
     public void Enqueue(IActorRef receiver, Envelope envelope)
     {
         // Hot path: short-circuit when nobody's listening so the tap
-        // costs ~one volatile read per message in steady state.
+        // costs one volatile read per message in steady state.
         if (_extension is { HasSubscribers: true })
         {
             try
@@ -127,21 +155,59 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
                 // the inner queue do its job.
             }
         }
-        _queue.Enqueue(envelope);
+        _queue.Enqueue(_extension is { WantsTimings: true }
+            ? new Envelope(new Timed(envelope.Message, Stopwatch.GetTimestamp()), envelope.Sender)
+            : envelope);
     }
 
+    private static Envelope Unwrap(Envelope queued) =>
+        queued.Message is Timed timed ? new Envelope(timed.Message, queued.Sender) : queued;
+
     /// <inheritdoc />
-    public bool TryDequeue(out Envelope envelope) => _queue.TryDequeue(out envelope);
+    public bool TryDequeue(out Envelope envelope)
+    {
+        if (_inFlight is not null) Finish();
+        if (!_queue.TryDequeue(out envelope)) return false;
+        if (envelope.Message is not Timed timed) return true;
+
+        envelope = new Envelope(timed.Message, envelope.Sender);
+        // Timed when it was enqueued; still wanted now, or the timing is dropped.
+        if (_extension is { WantsTimings: true })
+        {
+            var now = Stopwatch.GetTimestamp();
+            _inFlight = new InFlight(envelope, now - timed.EnqueuedAt, now, Environment.CurrentManagedThreadId);
+        }
+        return true;
+    }
+
+    /// <summary>Close the message in flight, when this is the thread handling it.</summary>
+    private void Finish()
+    {
+        var done = _inFlight;
+        if (done is null || done.Thread != Environment.CurrentManagedThreadId) return;
+        _inFlight = null;
+        try
+        {
+            _extension?.PublishTiming(_ownerPath, done.Envelope,
+                Stopwatch.GetElapsedTime(0, done.WaitTicks).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(done.DequeuedAt).TotalMilliseconds);
+        }
+        catch
+        {
+            // As on enqueue: the tap never breaks delivery.
+        }
+    }
 
     /// <inheritdoc />
     public void CleanUp(IActorRef owner, IMessageQueue deadletters)
     {
         // The actor is gone: its mailbox leaves the view, and whatever was
         // still queued goes to dead letters, as with Akka's own queue.
+        _inFlight = null;
         _extension?.UnregisterMailbox(_ownerPath, this);
-        while (TryDequeue(out var msg))
+        while (_queue.TryDequeue(out var queued))
         {
-            deadletters.Enqueue(owner, msg);
+            deadletters.Enqueue(owner, Unwrap(queued));
         }
     }
 }

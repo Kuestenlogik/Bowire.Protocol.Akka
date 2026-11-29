@@ -56,6 +56,29 @@ public sealed record TappedMessage(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Role { get; init; }
+
+    /// <summary>
+    /// Null when the message has just been enqueued, the moment the tap sees
+    /// it; <see cref="TapStages.Processed"/> once its actor has handled it,
+    /// sent only to a reader that asked for timings (#103).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Stage { get; init; }
+
+    /// <summary>How long the message waited in the mailbox, from enqueue to dequeue; on a processed event.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? WaitMs { get; init; }
+
+    /// <summary>How long its actor took to handle it, from dequeue to the mailbox asking for the next; on a processed event.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ProcessingMs { get; init; }
+}
+
+/// <summary>Where in its life a tapped message is, as <see cref="TappedMessage.Stage"/> names it (#103).</summary>
+public static class TapStages
+{
+    /// <summary>The actor has handled the message; the event carries how long it waited and took.</summary>
+    public const string Processed = "processed";
 }
 
 /// <summary>The two sides of an ask, as <see cref="TappedMessage.Role"/> names them (#104).</summary>

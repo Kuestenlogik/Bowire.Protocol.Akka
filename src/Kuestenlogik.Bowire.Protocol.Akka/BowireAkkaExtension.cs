@@ -45,7 +45,19 @@ public sealed class BowireAkkaExtension : IExtension
 
     // A reader's channel and what it asked to see (#31). The filter is null
     // for "everything", so the common case costs no call.
-    private sealed record Subscriber(Channel<TappedMessage> Channel, TapFilter? Filter, PayloadFormat Payload);
+    private sealed record Subscriber(Channel<TappedMessage> Channel, TapFilter? Filter, PayloadFormat Payload, bool Timings);
+
+    // Read on every enqueue and dequeue of every tapped actor, so they are
+    // plain volatile reads, kept in step with the lists under _lock (#103).
+    private volatile bool _watching;
+    private volatile bool _timing;
+
+    // Called under _lock whenever a reader or counter comes or goes.
+    private void Recount()
+    {
+        _watching = _subscribers.Count > 0 || _counters.Count > 0;
+        _timing = _counters.Count > 0 || _subscribers.Exists(s => s.Timings);
+    }
     private readonly List<ThroughputCounter> _counters = [];
     // Every live tap mailbox by owner path (#28). Filled at actor creation,
     // emptied at actor stop — nothing per message.
@@ -205,16 +217,14 @@ public sealed class BowireAkkaExtension : IExtension
     /// messages or to the throughput. Read by the tap mailbox on every
     /// enqueue to short-circuit the marshalling path when nobody's watching.
     /// </summary>
-    public bool HasSubscribers
-    {
-        get
-        {
-            lock (_lock)
-            {
-                return _subscribers.Count > 0 || _counters.Count > 0;
-            }
-        }
-    }
+    public bool HasSubscribers => _watching;
+
+    /// <summary>
+    /// True when somebody wants how long messages wait and take (#103): a
+    /// throughput view, or a message reader that asked for timings. Only
+    /// then does the tap mailbox take the time of an enqueue and a dequeue.
+    /// </summary>
+    public bool WantsTimings => _timing;
 
     /// <summary>
     /// Start counting messages per actor path (#29). The counter sees every
@@ -227,6 +237,7 @@ public sealed class BowireAkkaExtension : IExtension
         lock (_lock)
         {
             _counters.Add(counter);
+            Recount();
         }
         // Dead letters count too, under the dead-letter path — the bridge is
         // what reports them, so it has to exist for a counter as for a reader.
@@ -283,6 +294,7 @@ public sealed class BowireAkkaExtension : IExtension
         lock (_lock)
         {
             _counters.Remove(counter);
+            Recount();
         }
     }
 
@@ -306,7 +318,16 @@ public sealed class BowireAkkaExtension : IExtension
     /// — rendered once per message and format however many readers ask, and
     /// not at all when none does.
     /// </summary>
-    public ChannelReader<TappedMessage> Subscribe(TapFilter? filter, PayloadFormat payload, out object token)
+    public ChannelReader<TappedMessage> Subscribe(TapFilter? filter, PayloadFormat payload, out object token) =>
+        Subscribe(filter, payload, timings: false, out token);
+
+    /// <summary>
+    /// As <see cref="Subscribe(TapFilter?, PayloadFormat, out object)"/>; with
+    /// <paramref name="timings"/> the reader also gets a <see cref="TapStages.Processed"/>
+    /// event per message once its actor has handled it, with how long it
+    /// waited in the mailbox and how long the handling took (#103).
+    /// </summary>
+    public ChannelReader<TappedMessage> Subscribe(TapFilter? filter, PayloadFormat payload, bool timings, out object token)
     {
         var ch = Channel.CreateBounded<TappedMessage>(new BoundedChannelOptions(capacity: 1024)
         {
@@ -314,10 +335,11 @@ public sealed class BowireAkkaExtension : IExtension
             SingleReader = true,
             SingleWriter = false,
         });
-        var subscriber = new Subscriber(ch, filter is { IsEmpty: false } ? filter : null, payload);
+        var subscriber = new Subscriber(ch, filter is { IsEmpty: false } ? filter : null, payload, timings);
         lock (_lock)
         {
             _subscribers.Add(subscriber);
+            Recount();
         }
         EnsureDeadLetterBridge();
         token = subscriber;
@@ -363,6 +385,7 @@ public sealed class BowireAkkaExtension : IExtension
         lock (_lock)
         {
             _subscribers.Remove(subscriber);
+            Recount();
         }
         subscriber.Channel.Writer.TryComplete();
     }
@@ -442,6 +465,52 @@ public sealed class BowireAkkaExtension : IExtension
     /// <summary>The message types the tap has seen while somebody watched, most frequent first (#105).</summary>
     internal IReadOnlyList<(string Name, long Count)> ObservedTypes() =>
         [.. _observed.Select(e => (e.Key, e.Value)).OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal)];
+
+    /// <summary>
+    /// A message its actor has handled (#103): how long it waited and took,
+    /// to every throughput counter and to the readers that asked for timings.
+    /// Called by the tap mailbox on the actor's own thread.
+    /// </summary>
+    internal void PublishTiming(string path, Envelope envelope, double waitMs, double processingMs)
+    {
+        Subscriber[] subscribers;
+        ThroughputCounter[] counters;
+        lock (_lock)
+        {
+            if (!_timing) return;
+            subscribers = _subscribers.Count == 0 ? [] : [.. _subscribers.Where(s => s.Timings)];
+            counters = _counters.Count == 0 ? [] : [.. _counters];
+        }
+        foreach (var counter in counters) counter.RecordTiming(path, waitMs, processingMs);
+        if (subscribers.Length == 0) return;
+
+        var msg = envelope.Message;
+        var correlation = AskRoles.CorrelationOf(envelope.Sender);
+        var processed = new TappedMessage(
+            Recipient: path,
+            Sender: envelope.Sender?.Path?.ToString() ?? "<deadLetters>",
+            MessageType: msg?.GetType().FullName ?? "<null>",
+            Payload: msg?.ToString() ?? string.Empty,
+            Timestamp: DateTime.UtcNow)
+        {
+            CorrelationId = correlation,
+            Role = correlation is null ? null : AskRoles.Ask,
+            Stage = TapStages.Processed,
+            WaitMs = waitMs,
+            ProcessingMs = processingMs,
+        };
+        foreach (var subscriber in subscribers)
+        {
+            if (subscriber.Filter is { } filter)
+            {
+                bool pass;
+                try { pass = filter.Matches(processed); }
+                catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { pass = false; }
+                if (!pass) continue;
+            }
+            subscriber.Channel.Writer.TryWrite(processed);
+        }
+    }
 
     /// <summary>
     /// The reply to a workbench ask, into the tap (#104). It went to the ask's
