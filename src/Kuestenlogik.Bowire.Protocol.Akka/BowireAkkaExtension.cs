@@ -263,7 +263,12 @@ public sealed class BowireAkkaExtension : IExtension
     /// <paramref name="head"/> queued messages of each, deepest first (#28).
     /// Nothing is taken off a queue.
     /// </summary>
-    /// <param name="pathPrefix">Only actors whose path starts with this; null for all.</param>
+    /// <param name="pathPrefix">
+    /// Only actors whose path starts with this; null for all. A prefix that
+    /// starts with <c>/</c> is the path from the root (<c>/user/dock</c>), as
+    /// the tree and Tell name actors (#124); otherwise the full path with the
+    /// system's address.
+    /// </param>
     /// <param name="head">How many queued messages to show per mailbox.</param>
     /// <param name="nonEmptyOnly">Leave out mailboxes with nothing queued.</param>
     public IReadOnlyList<MailboxSnapshot> SnapshotMailboxes(string? pathPrefix, int head, bool nonEmptyOnly)
@@ -271,7 +276,11 @@ public sealed class BowireAkkaExtension : IExtension
         var result = new List<MailboxSnapshot>();
         foreach (var (path, queue) in _mailboxes)
         {
-            if (pathPrefix is not null && !path.StartsWith(pathPrefix, StringComparison.Ordinal)) continue;
+            if (pathPrefix is not null)
+            {
+                var subject = pathPrefix.StartsWith('/') ? Patterns.WithoutAddress(path) : path;
+                if (!subject.StartsWith(pathPrefix, StringComparison.Ordinal)) continue;
+            }
             var depth = queue.Count;
             if (nonEmptyOnly && depth == 0) continue;
             var queued = queue.Peek(head).Select(Describe).ToList();

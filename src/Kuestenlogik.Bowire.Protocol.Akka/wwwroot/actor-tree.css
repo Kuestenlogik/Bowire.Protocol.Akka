@@ -84,3 +84,29 @@
     font: inherit;
     font-size: 12px;
 }
+
+/* Actions on a node (#124): shown on the row under the pointer or the
+   keyboard focus, so a long tree stays quiet. */
+.akka-tree-actions {
+    display: inline-flex;
+    gap: 4px;
+    margin-left: 8px;
+    visibility: hidden;
+}
+
+.akka-tree-row:hover .akka-tree-actions,
+.akka-tree-row:focus-within .akka-tree-actions { visibility: visible; }
+
+.akka-tree-action {
+    border: 1px solid var(--bowire-border, #d0d0dc);
+    background: var(--bowire-surface, transparent);
+    color: var(--bowire-accent-text, #5b4dd6);
+    border-radius: 4px;
+    padding: 0 6px;
+    line-height: 16px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+}
+
+.akka-tree-action:hover { background: var(--bowire-accent-subtle, rgba(139, 125, 255, 0.14)); }

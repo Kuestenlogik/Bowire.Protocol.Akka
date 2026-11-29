@@ -84,6 +84,44 @@
             return b;
         }
 
+        // Actions on a node (#124): each opens one of the plugin's methods
+        // in the workbench with the request filled in, and the user runs it.
+        // Only where the host can open a method (Bowire 2.12, #1083) and
+        // only those that apply: watching needs a tap, Tell the policy.
+        var open = ctx && ctx.workbench && typeof ctx.workbench.open === 'function'
+            ? function (service, method, body) {
+                ctx.workbench.open({ protocol: 'akka', service: service, method: method, body: body });
+            }
+            : null;
+
+        function action(label, title, run) {
+            var b = el('button', 'akka-tree-action', label);
+            b.type = 'button';
+            b.title = title;
+            b.addEventListener('click', function (e) { e.stopPropagation(); run(); });
+            return b;
+        }
+
+        function actions(node) {
+            var box = el('span', 'akka-tree-actions');
+            var path = fromRoot(node.path);
+            if (node.tapped) {
+                box.appendChild(action('watch', 'Watch its messages: Tap/MonitorMessages for ' + path,
+                    function () { open('Tap', 'MonitorMessages', { paths: [path] }); }));
+                if (node.children > 0) {
+                    box.appendChild(action('watch all', 'Watch its messages and its descendants’: Tap/MonitorMessages for ' + path + ' and ' + path + '/*',
+                        function () { open('Tap', 'MonitorMessages', { paths: [path, path + '/*'] }); }));
+                }
+                box.appendChild(action('mailbox', 'Look into its mailbox: Tap/Mailboxes for ' + path,
+                    function () { open('Tap', 'Mailboxes', { path: path, head: 20 }); }));
+            }
+            if (node.tellAllowed) {
+                box.appendChild(action('tell', 'Send it a message: Tap/Tell to ' + path,
+                    function () { open('Tap', 'Tell', { path: path }); }));
+            }
+            return box;
+        }
+
         function renderRow(node) {
             var li = el('li', 'akka-tree-node');
             li.setAttribute('role', 'treeitem');
@@ -105,6 +143,7 @@
             if (node.restarts > 0) row.appendChild(badge('akka-tree-restarts', '↻ ' + node.restarts, 'Restarted ' + node.restarts + ' times'));
             if (node.tapped) row.appendChild(badge('akka-tree-tapped', 'tap', 'Its messages can be watched with Tap/MonitorMessages'));
             if (node.tellAllowed) row.appendChild(badge('akka-tree-tell', 'tell', 'The host allows Tell to it'));
+            if (open && (node.tapped || node.tellAllowed)) row.appendChild(actions(node));
             row.title = node.path;
             li.appendChild(row);
 

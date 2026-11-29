@@ -129,10 +129,10 @@ The counts are taken where the tap sees the message, not from the message stream
 `Tap/Mailboxes` (in the invoke pane) lists every tapped mailbox with its depth and the oldest queued messages, deepest first:
 
 ```json
-{ "path": "akka://Harbor/user/dock", "head": 5, "nonEmptyOnly": true }
+{ "path": "/user/dock", "head": 5, "nonEmptyOnly": true }
 ```
 
-All fields are optional; `head` is clamped to 0–100 (default 5). Nothing is taken off a queue: the head is read from a snapshot, and the actor goes on processing every message in the order it was sent. The view knows a mailbox from the moment the actor is created until it stops — registering it is the only cost, once per actor, none per message.
+`path` is a prefix, from the root as above or with the system's address (`akka://Harbor/user/dock`). All fields are optional; `head` is clamped to 0–100 (default 5). Nothing is taken off a queue: the head is read from a snapshot, and the actor goes on processing every message in the order it was sent. The view knows a mailbox from the moment the actor is created until it stops — registering it is the only cost, once per actor, none per message.
 
 ### The actor tree
 
@@ -145,6 +145,8 @@ All fields are optional; `head` is clamped to 0–100 (default 5). Nothing is ta
 A large parent comes a page at a time: `nextPageToken` names the last child on the page, so a child that starts or stops between two pages never shows twice or goes missing.
 
 In the workbench, the answer comes with the **Actor tree** view: expand an actor to load its children, "show more" for the next page, and with actor telemetry on, the open part of the tree follows starts, stops and restarts live through `Lifecycle/Events`.
+
+A node offers what applies to it, on the row under the pointer: **watch** its messages (`Tap/MonitorMessages` for its path), **watch all** with its descendants, look into its **mailbox** (`Tap/Mailboxes`), and **tell** it a message (`Tap/Tell`) where the host allows it. Watching and the mailbox need a tapped actor. Each opens the method in a new workbench tab with the request filled in; you run it. The actions need Bowire 2.12 or later, which lets a view open a method; on an older workbench the tree shows without them.
 
 ### Starts, stops, restarts and the exception behind each
 

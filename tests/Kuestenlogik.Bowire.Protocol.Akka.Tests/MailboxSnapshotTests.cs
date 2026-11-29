@@ -135,6 +135,8 @@ public sealed class MailboxSnapshotTests
         var docks = ext.SnapshotMailboxes("akka://mb-filter/user/dock", 0, false);
         Assert.Equal(2, docks.Count);
         Assert.Equal(busy.Path.ToString(), docks[0].Path);           // deepest first
+        // The path from the root, as the tree and Tell name actors (#124).
+        Assert.Equal(docks.Select(m => m.Path), ext.SnapshotMailboxes("/user/dock", 0, false).Select(m => m.Path));
 
         var queued = ext.SnapshotMailboxes(null, 0, nonEmptyOnly: true);
         Assert.Equal(busy.Path.ToString(), Assert.Single(queued).Path);

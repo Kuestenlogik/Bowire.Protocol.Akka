@@ -158,7 +158,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
             [
                 new BowireFieldInfo("path", 1, "string", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
                 {
-                    Description = "Only actors whose path starts with this, e.g. akka://Harbor/user/dock.",
+                    Description = "Only actors whose path starts with this: from the root, e.g. /user/dock, or with the address, e.g. akka://Harbor/user/dock.",
                 },
                 new BowireFieldInfo("head", 2, "int32", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
                 {
