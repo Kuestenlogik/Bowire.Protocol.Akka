@@ -170,17 +170,15 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
 
         List<BowireMethodInfo> methods = [monitor, throughput, mailboxes, TypesMethod()];
         var policy = _system is ExtendedActorSystem system ? BowireAkkaExtensionProvider.Instance.Apply(system).TellPolicy : null;
-        var lifecycle = LifecycleMethods.Service(Id);
-        if (policy is null)
-            return Task.FromResult<List<BowireServiceInfo>>([new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods), lifecycle]);
-
-        methods.Add(TellMethod(policy));
-        return Task.FromResult<List<BowireServiceInfo>>(
+        if (policy is not null) methods.Add(TellMethod(policy));
+        List<BowireServiceInfo> services =
         [
             new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods),
-            lifecycle,
-            new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)),
-        ]);
+            LifecycleMethods.Service(Id),
+            LogMethods.Service(Id, _system.EventStream.LogLevel),
+        ];
+        if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)));
+        return Task.FromResult(services);
     }
 
     /// <inheritdoc />
@@ -256,6 +254,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
         }
 
         var extension = BowireAkkaExtensionProvider.Instance.Apply(ext);
+
+        if (LogMethods.IsLog(service))
+        {
+            if (!string.Equals(method, LogMethods.EventsMethodName, StringComparison.Ordinal)) yield break;
+            await foreach (var e in LogMethods.EventsAsync(extension.Log, jsonMessages, ct).ConfigureAwait(false))
+            {
+                yield return e;
+            }
+            yield break;
+        }
 
         if (LifecycleMethods.IsLifecycle(service))
         {

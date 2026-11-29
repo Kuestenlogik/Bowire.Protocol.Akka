@@ -91,7 +91,7 @@ public sealed class LifecycleTracker
     // Written and read only by the listener actor: a supervisor's error for an
     // actor whose stop or restart has not arrived yet.
     private readonly Dictionary<string, ActorFailure> _pendingFailures = new(StringComparer.Ordinal);
-    private IActorRef? _listener;
+    private EventStreamListener? _listener;
 
     private sealed record Subscriber(Channel<LifecycleEvent> Channel, LifecycleFilter? Filter);
 
@@ -117,8 +117,8 @@ public sealed class LifecycleTracker
             if (_listener is not null) return true;
             try
             {
-                var listener = _system.SystemActorOf(Props.Create(() => new Listener(this)), "bowire-lifecycle-listener");
-                _system.EventStream.Subscribe(listener, typeof(ActorRestarted));
+                var listener = EventStreamListener.Spawn(_system, "bowire-lifecycle-listener", Handle);
+                listener.Subscribe(typeof(ActorRestarted));
                 _listener = listener;
                 return true;
             }
@@ -152,7 +152,7 @@ public sealed class LifecycleTracker
             _subscribers.Add(subscriber);
             if (_subscribers.Count == 1)
             {
-                foreach (var type in s_watchedTypes) _system.EventStream.Subscribe(_listener!, type);
+                foreach (var type in s_watchedTypes) _listener!.Subscribe(type);
             }
         }
         token = subscriber;
@@ -168,7 +168,7 @@ public sealed class LifecycleTracker
             if (!_subscribers.Remove(subscriber)) return;
             if (_subscribers.Count == 0 && _listener is { } listener)
             {
-                foreach (var type in s_watchedTypes) _system.EventStream.Unsubscribe(listener, type);
+                foreach (var type in s_watchedTypes) listener.Unsubscribe(type);
                 // The listener forgets the failures it was holding, in its own turn.
                 listener.Tell(ForgetPending.Instance);
             }
@@ -269,34 +269,21 @@ public sealed class LifecycleTracker
         }
     }
 
+    /// <summary>The listener's callback: the events off the event stream, one at a time.</summary>
+    private void Handle(object message)
+    {
+        switch (message)
+        {
+            case ActorStarted started: OnStarted(started); break;
+            case ActorStopped stopped: OnStopped(stopped); break;
+            case ActorRestarted restarted: OnRestarted(restarted); break;
+            case LogEvent log: OnFailureLog(log); break;
+            case ForgetPending: _pendingFailures.Clear(); break;
+        }
+    }
+
     private sealed class ForgetPending
     {
         public static readonly ForgetPending Instance = new();
     }
-
-#pragma warning disable CA1812 // Instantiated by Akka via Props.Create
-    /// <summary>Takes the events off the event stream, one at a time, into the tracker.</summary>
-    private sealed class Listener(LifecycleTracker tracker) : UntypedActor
-    {
-        protected override void OnReceive(object message)
-        {
-            try
-            {
-                switch (message)
-                {
-                    case ActorStarted started: tracker.OnStarted(started); break;
-                    case ActorStopped stopped: tracker.OnStopped(stopped); break;
-                    case ActorRestarted restarted: tracker.OnRestarted(restarted); break;
-                    case LogEvent log: tracker.OnFailureLog(log); break;
-                    case ForgetPending: tracker._pendingFailures.Clear(); break;
-                }
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Diagnostics must never take the actor system down; say it once per event.
-                Context.System.Log.Warning("Bowire: a lifecycle event could not be read ({0}: {1}).", ex.GetType().Name, ex.Message);
-            }
-        }
-    }
-#pragma warning restore CA1812
 }

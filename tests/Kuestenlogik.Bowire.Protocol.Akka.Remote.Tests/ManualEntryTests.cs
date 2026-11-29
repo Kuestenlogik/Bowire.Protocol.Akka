@@ -54,7 +54,7 @@ public sealed class ManualEntryTests : IAsyncLifetime
 
     private static Dictionary<string, string> Kinds(JsonElement form) =>
         form.GetProperty("callKinds").EnumerateArray()
-            .ToDictionary(k => k.GetProperty("method").GetString()!, k => k.GetProperty("methodType").GetString()!);
+            .ToDictionary(k => $"{k.GetProperty("service").GetString()}/{k.GetProperty("method").GetString()}", k => k.GetProperty("methodType").GetString()!);
 
     [Fact]
     public async Task The_Embedded_Plugin_Offers_Each_Method_With_Its_Real_Method_Type()
@@ -63,13 +63,14 @@ public sealed class ManualEntryTests : IAsyncLifetime
         Assert.True(forms.ContainsKey("akka"), "the embedded form was not served: the host found it wrong");
         Assert.Equal(new Dictionary<string, string>
         {
-            [BowireAkkaProtocol.MonitorMethodName] = "ServerStreaming",
-            [BowireAkkaProtocol.ThroughputMethodName] = "ServerStreaming",
-            [BowireAkkaProtocol.MailboxesMethodName] = "Unary",
-            [BowireAkkaProtocol.TypesMethodName] = "Unary",
-            ["Events"] = "ServerStreaming",
-            ["Restarts"] = "Unary",
-            [BowireAkkaProtocol.TellMethodName] = "Duplex",
+            ["Tap/MonitorMessages"] = "ServerStreaming",
+            ["Tap/Throughput"] = "ServerStreaming",
+            ["Tap/Mailboxes"] = "Unary",
+            ["Tap/Types"] = "Unary",
+            ["Lifecycle/Events"] = "ServerStreaming",
+            ["Lifecycle/Restarts"] = "Unary",
+            ["Log/Events"] = "ServerStreaming",
+            ["Tap/Tell"] = "Duplex",
         }, Kinds(forms["akka"]));
     }
 
@@ -79,7 +80,7 @@ public sealed class ManualEntryTests : IAsyncLifetime
         // Its invoke answers stream-only, so the freeform form must not offer Unary.
         var forms = await Forms();
         Assert.True(forms.ContainsKey("akka-remote"), "the remote form was not served: the host found it wrong");
-        Assert.Equal(new Dictionary<string, string> { [BowireAkkaProtocol.MonitorMethodName] = "ServerStreaming" }, Kinds(forms["akka-remote"]));
+        Assert.Equal(new Dictionary<string, string> { ["Tap/MonitorMessages"] = "ServerStreaming" }, Kinds(forms["akka-remote"]));
     }
 
     [Fact]

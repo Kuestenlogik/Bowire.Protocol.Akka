@@ -15,6 +15,7 @@ Bowire protocol plugin for **[Akka.NET](https://getakka.net/)** actor systems. S
 - **`IExtension` integration** — `BowireAkkaExtension` owns the active subscriber list and the dead-letter bridge. When nobody is watching, each enqueue costs a single subscriber-count check; the message is only marshalled once at least one subscriber is attached.
 - **Bowire streaming pane** — `BowireAkkaProtocol` exposes two server-streaming methods — `Tap/MonitorMessages` yields `TappedMessage` envelopes as JSON, `Tap/Throughput` messages per second per actor — and one unary method, `Tap/Mailboxes`, that shows what is waiting in each tapped mailbox.
 - **Lifecycle** — `Lifecycle/Events` streams actors starting, stopping, restarting and resuming, with the supervisor's directive and the exception behind it; `Lifecycle/Restarts` lists which actors restarted how often. Both read Akka's own actor telemetry.
+- **Log** — `Log/Events` streams the actor system's own log events, filterable by level, source and actor path.
 
 ## How it works
 
@@ -87,7 +88,7 @@ To see only part of it, give the request a filter; every field is optional:
 
 `*` stands for any run of characters and a pattern matches the whole value. A path pattern matches the full path (`akka://Harbor/user/dock-*`) or the path from `/user` on; a type pattern the full type name or the simple one. Several patterns of one kind are alternatives, and paths and types must both match. A dead letter's recipient is the dead-letter actor, so a path filter lets dead letters through only if it names that path.
 
-Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen, the lifecycle, the restarts and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
+Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen, the lifecycle, the restarts, the log and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
 
 The filter runs before your stream's buffer, not after it: under load the buffer drops its oldest entries, and what the filter keeps out never takes a place there. A narrow filter therefore also keeps the messages you asked for from being dropped.
 
@@ -152,6 +153,16 @@ akka.actor.telemetry.enabled = on
 ```
 
 With it on, Akka publishes an event for every actor that starts, stops or restarts. The plugin counts restarts from the moment it starts in the host, so the first look at `Restarts` is not empty; starts, stops and the supervisors' failure log are subscribed only while somebody watches the stream. The directive comes from the supervisor's failure log, which Akka writes before it acts: a resume and a stop the supervisor ordered carry their exception from there, so a strategy whose logging is switched off leaves a stop without one. This works for every actor, not only tapped ones, and in the embedded plugin; the remote plugin does not offer it yet.
+
+### The actor system's log, next to its messages
+
+`Log/Events` streams the actor system's own log events as they are logged, so cause and effect sit on one timeline with the messages: level, source, the logging type, the actor's path where an actor logged it, the formatted message, timestamp, thread, and an exception with its inner ones. Filter from a level up, by source (an actor's path or a non-actor logger's name, or the logging type by full or simple name) and by actor path:
+
+```json
+{ "minLevel": "Warning", "sources": ["Cluster*"], "paths": ["/user/dock-*"] }
+```
+
+A path filter keeps out events logged outside any actor. The stream shows what the system logs: the plugin never changes its log configuration, so Debug events appear only where the host's `akka.loglevel` publishes them; the method's description names the level the system runs at. The events are subscribed only while somebody watches.
 
 ### Sending a message (off by default)
 

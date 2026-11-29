@@ -69,6 +69,7 @@ public sealed class BowireAkkaExtension : IExtension
         // Nothing is spawned here either: the tracker starts its listener when
         // the plugin starts in a host or somebody asks (#101).
         Lifecycle = new LifecycleTracker(system);
+        Log = new LogTap(system);
 
         // The dead-letter bridge is NOT spawned here (#33). With the tap as
         // the *global* default mailbox this constructor runs while the root
@@ -99,6 +100,9 @@ public sealed class BowireAkkaExtension : IExtension
 
     /// <summary>Actors starting, stopping, restarting and resuming (#101).</summary>
     public LifecycleTracker Lifecycle { get; }
+
+    /// <summary>The actor system's own log events, while somebody watches (#102).</summary>
+    public LogTap Log { get; }
 
     /// <summary>
     /// What the workbench may send into this actor system (#32), or null —

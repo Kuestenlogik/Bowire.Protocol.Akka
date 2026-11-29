@@ -69,6 +69,13 @@ public static class AkkaManualEntry
             Description = "The actors restarted since the plugin started, most restarts first. Needs akka.actor.telemetry.enabled = on.",
             BodyExample = """{ "paths": [], "actorTypes": [], "top": 50 }""",
         },
+        new BowireManualCallKind("log", "Log events", "ServerStreaming")
+        {
+            Service = LogMethods.ServiceName,
+            Method = LogMethods.EventsMethodName,
+            Description = "The actor system's own log events as they are logged, from a level up, by source and actor path.",
+            BodyExample = """{ "minLevel": "Info", "sources": [], "paths": ["/user/*"] }""",
+        },
         new BowireManualCallKind("tell", "Tell", "Duplex")
         {
             Service = Tap,
