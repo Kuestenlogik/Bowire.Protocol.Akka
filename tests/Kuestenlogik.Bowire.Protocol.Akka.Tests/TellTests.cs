@@ -54,7 +54,8 @@ public sealed class TellTests
         var (system, _, plugin) = Start("tell-off");
         using var _s = system;
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);
-        Assert.DoesNotContain(Assert.Single(services).Methods, m => m.Name == BowireAkkaProtocol.TellMethodName);
+        Assert.DoesNotContain(Assert.Single(services, s => s.Name == BowireAkkaProtocol.TapServiceName).Methods, m => m.Name == BowireAkkaProtocol.TellMethodName);
+        Assert.DoesNotContain(services, s => s.Name == BowireAkkaProtocol.TellServiceName);
         Assert.Null(await plugin.OpenChannelAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.TellMethodName, false, ct: TestContext.Current.CancellationToken));
 

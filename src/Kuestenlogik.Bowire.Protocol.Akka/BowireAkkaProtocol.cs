@@ -77,6 +77,9 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
         // (the standalone CLI) the methods below return nothing; attaching
         // to a cluster is the Remote package's job (#27).
         _system = serviceProvider?.GetService(typeof(ActorSystem)) as ActorSystem;
+        // Restarts are counted from here on, so the first look at them is not empty (#101).
+        if (_system is ExtendedActorSystem system)
+            BowireAkkaExtensionProvider.Instance.Apply(system).Lifecycle.Start();
     }
 
     /// <inheritdoc />
@@ -167,13 +170,15 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
 
         List<BowireMethodInfo> methods = [monitor, throughput, mailboxes, TypesMethod()];
         var policy = _system is ExtendedActorSystem system ? BowireAkkaExtensionProvider.Instance.Apply(system).TellPolicy : null;
+        var lifecycle = LifecycleMethods.Service(Id);
         if (policy is null)
-            return Task.FromResult<List<BowireServiceInfo>>([new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods)]);
+            return Task.FromResult<List<BowireServiceInfo>>([new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods), lifecycle]);
 
         methods.Add(TellMethod(policy));
         return Task.FromResult<List<BowireServiceInfo>>(
         [
             new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods),
+            lifecycle,
             new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)),
         ]);
     }
@@ -186,6 +191,11 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
     {
         if (string.Equals(service, TellServiceName, StringComparison.Ordinal))
             return TellTypedAsync(method, jsonMessages, ct);
+
+        if (LifecycleMethods.IsLifecycle(service)
+            && string.Equals(method, LifecycleMethods.RestartsMethodName, StringComparison.Ordinal)
+            && _system is ExtendedActorSystem restarted)
+            return Task.FromResult(LifecycleMethods.Restarts(BowireAkkaExtensionProvider.Instance.Apply(restarted).Lifecycle, jsonMessages));
 
         if (string.Equals(method, TellMethodName, StringComparison.Ordinal))
             return TellOnceAsync(jsonMessages, ct);
@@ -247,6 +257,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
 
         var extension = BowireAkkaExtensionProvider.Instance.Apply(ext);
 
+        if (LifecycleMethods.IsLifecycle(service))
+        {
+            if (!string.Equals(method, LifecycleMethods.EventsMethodName, StringComparison.Ordinal)) yield break;
+            await foreach (var e in LifecycleMethods.EventsAsync(extension.Lifecycle, jsonMessages, ct).ConfigureAwait(false))
+            {
+                yield return e;
+            }
+            yield break;
+        }
+
         if (string.Equals(method, ThroughputMethodName, StringComparison.Ordinal))
         {
             var (interval, top) = ReadThroughputRequest(jsonMessages);
@@ -285,24 +305,12 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             var includeDead = !(root.TryGetProperty("includeDeadLetters", out var d) && d.ValueKind == JsonValueKind.False);
-            var filter = new TapFilter(Strings(root, "paths"), Strings(root, "messageTypes"), includeDead);
+            var filter = new TapFilter(RequestBody.Strings(root, "paths"), RequestBody.Strings(root, "messageTypes"), includeDead);
             return filter.IsEmpty ? null : filter;
         }
         catch (JsonException)
         {
             return null;
-        }
-
-        // An array of strings, or a single string for one pattern.
-        static List<string> Strings(JsonElement root, string name)
-        {
-            if (!root.TryGetProperty(name, out var v)) return [];
-            return v.ValueKind switch
-            {
-                JsonValueKind.String => [v.GetString()!],
-                JsonValueKind.Array => [.. v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!)],
-                _ => [],
-            };
         }
     }
 

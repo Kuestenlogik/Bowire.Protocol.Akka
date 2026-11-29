@@ -43,11 +43,11 @@ public sealed class TapFilter
     /// <summary>Build a filter; blank patterns are ignored.</summary>
     public TapFilter(IEnumerable<string>? paths = null, IEnumerable<string>? messageTypes = null, bool includeDeadLetters = true)
     {
-        Paths = Clean(paths);
-        MessageTypes = Clean(messageTypes);
+        Paths = Patterns.Clean(paths);
+        MessageTypes = Patterns.Clean(messageTypes);
         IncludeDeadLetters = includeDeadLetters;
-        _paths = [.. Paths.Select(Compile)];
-        _types = [.. MessageTypes.Select(Compile)];
+        _paths = [.. Paths.Select(Patterns.Compile)];
+        _types = [.. MessageTypes.Select(Patterns.Compile)];
     }
 
     /// <summary>True when the filter lets everything through.</summary>
@@ -61,32 +61,6 @@ public sealed class TapFilter
         // A dead letter's recipient is the dead-letter actor; the actor it was
         // meant for is not in the envelope. So a path pattern keeps dead
         // letters out unless it names the dead-letter path itself.
-        if (_paths.Length > 0 && !_paths.Any(p => p.IsMatch(message.Recipient) || p.IsMatch(WithoutAddress(message.Recipient))))
-            return false;
-        if (_types.Length > 0 && !_types.Any(t => t.IsMatch(message.MessageType) || t.IsMatch(SimpleName(message.MessageType))))
-            return false;
-        return true;
-    }
-
-    private static string[] Clean(IEnumerable<string>? patterns) =>
-        patterns is null ? [] : [.. patterns.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct(StringComparer.Ordinal)];
-
-    private static Regex Compile(string pattern) =>
-        new("^" + Regex.Escape(pattern).Replace("\\*", ".*", StringComparison.Ordinal) + "$",
-            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
-
-    // akka://Harbor/user/dock-1 or akka.tcp://Harbor@host:port/user/dock-1 → /user/dock-1
-    private static string WithoutAddress(string path)
-    {
-        var scheme = path.IndexOf("://", StringComparison.Ordinal);
-        if (scheme < 0) return path;
-        var slash = path.IndexOf('/', scheme + 3);
-        return slash < 0 ? path : path[slash..];
-    }
-
-    private static string SimpleName(string typeName)
-    {
-        var cut = typeName.LastIndexOfAny(['.', '+']);
-        return cut < 0 ? typeName : typeName[(cut + 1)..];
+        return Patterns.MatchesPath(_paths, message.Recipient) && Patterns.MatchesType(_types, message.MessageType);
     }
 }

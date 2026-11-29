@@ -171,7 +171,7 @@ public sealed class ThroughputTests
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);
-        var method = Assert.Single(services).Methods.Single(m => m.Name == BowireAkkaProtocol.ThroughputMethodName);
+        var method = Assert.Single(services, s => s.Name == BowireAkkaProtocol.TapServiceName).Methods.Single(m => m.Name == BowireAkkaProtocol.ThroughputMethodName);
         Assert.True(method.ServerStreaming);
         Assert.Contains(method.InputType.Fields, f => f.Name == "intervalMs");
     }

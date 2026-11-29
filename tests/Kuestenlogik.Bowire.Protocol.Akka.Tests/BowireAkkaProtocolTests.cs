@@ -40,7 +40,7 @@ public sealed class BowireAkkaProtocolTests
         var services = await plugin.DiscoverAsync(
             "akka://embedded", false, TestContext.Current.CancellationToken);
 
-        var tap = Assert.Single(services);
+        var tap = Assert.Single(services, s => s.Name == BowireAkkaProtocol.TapServiceName);
         Assert.Equal(BowireAkkaProtocol.TapServiceName, tap.Name);
         var monitor = Assert.Single(tap.Methods, m => m.Name == BowireAkkaProtocol.MonitorMethodName);
         Assert.Equal(BowireAkkaProtocol.MonitorMethodName, monitor.Name);

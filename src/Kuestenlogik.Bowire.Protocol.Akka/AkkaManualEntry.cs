@@ -27,7 +27,8 @@ public static class AkkaManualEntry
 
     /// <summary>
     /// The embedded plugin's calls: watching, throughput and the types seen as
-    /// streams or snapshots, the mailboxes as a snapshot, and Tell as a channel.
+    /// streams or snapshots, the mailboxes as a snapshot, the actors' lifecycle
+    /// as a stream and their restarts as a snapshot, and Tell as a channel.
     /// Tell works only where the host allows it; the call is refused otherwise.
     /// </summary>
     public static BowireManualEntryForm Embedded { get; } = new(
@@ -53,6 +54,20 @@ public static class AkkaManualEntry
             Method = BowireAkkaProtocol.TypesMethodName,
             Description = "The message types the tap has seen while somebody watched.",
             BodyExample = "{}",
+        },
+        new BowireManualCallKind("lifecycle", "Lifecycle events", "ServerStreaming")
+        {
+            Service = LifecycleMethods.ServiceName,
+            Method = LifecycleMethods.EventsMethodName,
+            Description = "Actors started, stopped, restarted and resumed, with the directive and the exception behind it. Needs akka.actor.telemetry.enabled = on.",
+            BodyExample = """{ "paths": ["/user/*"], "actorTypes": [] }""",
+        },
+        new BowireManualCallKind("restarts", "Restarts", "Unary")
+        {
+            Service = LifecycleMethods.ServiceName,
+            Method = LifecycleMethods.RestartsMethodName,
+            Description = "The actors restarted since the plugin started, most restarts first. Needs akka.actor.telemetry.enabled = on.",
+            BodyExample = """{ "paths": [], "actorTypes": [], "top": 50 }""",
         },
         new BowireManualCallKind("tell", "Tell", "Duplex")
         {

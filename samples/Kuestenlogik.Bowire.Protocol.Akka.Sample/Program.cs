@@ -23,6 +23,7 @@ using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
 //   2. Pick the "Akka.NET" protocol tab
 //   3. Stream the Tap → MonitorMessages method
 //   4. Or schedule an arrival yourself: Tell → ScheduleArrival
+//   5. Watch the crane jam and restart: Lifecycle → Events, or Lifecycle → Restarts
 
 // Wire BowireTapMailbox as the global default — every actor created
 // after this lands in the Bowire stream automatically, including
@@ -30,8 +31,11 @@ using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
 // plugin creates its dead-letter bridge when the first Bowire client
 // subscribes, after the actor system is up, rather than during its
 // bootstrap (where the global mode made it fail before #33).
+// Akka's actor telemetry feeds Lifecycle → Events and Restarts: the crane
+// jams every fifth lift and is restarted by its supervisor.
 const string TapHocon = """
     akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
+    akka.actor.telemetry.enabled = on
     """;
 
 var builder = WebApplication.CreateBuilder(args);

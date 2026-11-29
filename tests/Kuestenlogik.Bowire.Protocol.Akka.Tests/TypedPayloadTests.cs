@@ -255,7 +255,7 @@ public sealed class TypedPayloadTests
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);
-        var field = Assert.Single(services).Methods.Single(m => m.Name == BowireAkkaProtocol.MonitorMethodName)
+        var field = Assert.Single(services, s => s.Name == BowireAkkaProtocol.TapServiceName).Methods.Single(m => m.Name == BowireAkkaProtocol.MonitorMethodName)
             .InputType.Fields.Single(f => f.Name == "payloadFormat");
         Assert.Equal("enum", field.Type);
         Assert.Equal(["none", "auto", "properties", "fields", "akka"], field.EnumValues!.Select(v => v.Name));

@@ -66,6 +66,9 @@ public sealed class BowireAkkaExtension : IExtension
         System = system;
         _deadLetterPath = system.DeadLetters.Path.ToString();
         TellPolicy = ReadTellPolicy(system);
+        // Nothing is spawned here either: the tracker starts its listener when
+        // the plugin starts in a host or somebody asks (#101).
+        Lifecycle = new LifecycleTracker(system);
 
         // The dead-letter bridge is NOT spawned here (#33). With the tap as
         // the *global* default mailbox this constructor runs while the root
@@ -93,6 +96,9 @@ public sealed class BowireAkkaExtension : IExtension
             }
         });
     }
+
+    /// <summary>Actors starting, stopping, restarting and resuming (#101).</summary>
+    public LifecycleTracker Lifecycle { get; }
 
     /// <summary>
     /// What the workbench may send into this actor system (#32), or null —

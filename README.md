@@ -14,6 +14,7 @@ Bowire protocol plugin for **[Akka.NET](https://getakka.net/)** actor systems. S
 - **DeadLetters capture** — the extension subscribes to the actor system's `EventStream` and republishes every `Akka.Event.DeadLetter` through the same channel with `IsDeadLetter = true`, so undeliverable messages surface without any per-actor opt-in.
 - **`IExtension` integration** — `BowireAkkaExtension` owns the active subscriber list and the dead-letter bridge. When nobody is watching, each enqueue costs a single subscriber-count check; the message is only marshalled once at least one subscriber is attached.
 - **Bowire streaming pane** — `BowireAkkaProtocol` exposes two server-streaming methods — `Tap/MonitorMessages` yields `TappedMessage` envelopes as JSON, `Tap/Throughput` messages per second per actor — and one unary method, `Tap/Mailboxes`, that shows what is waiting in each tapped mailbox.
+- **Lifecycle** — `Lifecycle/Events` streams actors starting, stopping, restarting and resuming, with the supervisor's directive and the exception behind it; `Lifecycle/Restarts` lists which actors restarted how often. Both read Akka's own actor telemetry.
 
 ## How it works
 
@@ -86,7 +87,7 @@ To see only part of it, give the request a filter; every field is optional:
 
 `*` stands for any run of characters and a pattern matches the whole value. A path pattern matches the full path (`akka://Harbor/user/dock-*`) or the path from `/user` on; a type pattern the full type name or the simple one. Several patterns of one kind are alternatives, and paths and types must both match. A dead letter's recipient is the dead-letter actor, so a path filter lets dead letters through only if it names that path.
 
-Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
+Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen, the lifecycle, the restarts and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
 
 The filter runs before your stream's buffer, not after it: under load the buffer drops its oldest entries, and what the filter keeps out never takes a place there. A narrow filter therefore also keeps the messages you asked for from being dropped.
 
@@ -122,6 +123,35 @@ The counts are taken where the tap sees the message, not from the message stream
 ```
 
 All fields are optional; `head` is clamped to 0–100 (default 5). Nothing is taken off a queue: the head is read from a snapshot, and the actor goes on processing every message in the order it was sent. The view knows a mailbox from the moment the actor is created until it stops — registering it is the only cost, once per actor, none per message.
+
+### Starts, stops, restarts and the exception behind each
+
+"Why does this actor keep restarting?" `Lifecycle/Events` streams what happens to the actors: each start, stop, restart and resume, with the actor's path and type, and after a failure the supervisor's directive (`Restart`, `Resume` or `Stop`) and the exception, its stack trace and inner exceptions. `Lifecycle/Restarts` lists the actors restarted since the plugin started, most restarts first, each with its latest exception. Both take the tap's patterns, by path and by actor type; `Restarts` also takes `top` (default 50, 0 for all):
+
+```json
+{ "paths": ["/user/dock-*"], "actorTypes": ["Crane*"], "top": 10 }
+```
+
+An event looks like:
+
+```json
+{
+  "kind": "restarted",
+  "path": "akka://Harbor/user/crane-A1",
+  "actorType": "Harbor.Actors.CraneActor",
+  "timestamp": "2026-11-29T09:12:04.551Z",
+  "directive": "Restart",
+  "failure": { "type": "System.InvalidOperationException", "message": "Crane jammed lifting cargo from 103", "stackTrace": "   at Harbor.Actors.CraneActor.OnReceive(Object message) …" }
+}
+```
+
+The events come from Akka's actor telemetry, which the host switches on; the plugin never changes the actor system's configuration, and without it both calls answer that it is missing:
+
+```hocon
+akka.actor.telemetry.enabled = on
+```
+
+With it on, Akka publishes an event for every actor that starts, stops or restarts. The plugin counts restarts from the moment it starts in the host, so the first look at `Restarts` is not empty; starts, stops and the supervisors' failure log are subscribed only while somebody watches the stream. The directive comes from the supervisor's failure log, which Akka writes before it acts: a resume and a stop the supervisor ordered carry their exception from there, so a strategy whose logging is switched off leaves a stop without one. This works for every actor, not only tapped ones, and in the embedded plugin; the remote plugin does not offer it yet.
 
 ### Sending a message (off by default)
 

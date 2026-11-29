@@ -67,6 +67,8 @@ public sealed class ManualEntryTests : IAsyncLifetime
             [BowireAkkaProtocol.ThroughputMethodName] = "ServerStreaming",
             [BowireAkkaProtocol.MailboxesMethodName] = "Unary",
             [BowireAkkaProtocol.TypesMethodName] = "Unary",
+            ["Events"] = "ServerStreaming",
+            ["Restarts"] = "Unary",
             [BowireAkkaProtocol.TellMethodName] = "Duplex",
         }, Kinds(forms["akka"]));
     }
