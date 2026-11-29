@@ -258,6 +258,32 @@ With Tell allowed, discovery also lists a **Tell** service. Each allowed type is
 
 `Tap/Types` lists the message types the tap has seen while somebody watched, how often, and whether Tell allows each. That shows what flows through the system even where nothing may be sent.
 
+### Letting an agent ask (MCP)
+
+An agent looking into "why do dead letters pile up?" or "which actor is the bottleneck?" can use the same views as a person in the workbench. Bowire's MCP adapter offers the plugin's methods as MCP tools, each with the typed request of its form. Add the package `Kuestenlogik.Bowire.Protocol.Mcp` and point the adapter at the embedded system:
+
+```csharp
+builder.Services.AddBowire();
+builder.Services.AddBowireMcpAdapter(o => o.UpstreamServerUrl = "akka://embedded");
+// ...
+app.MapBowire();
+app.MapBowireMcpAdapter();   // /bowire/mcp/adapter
+```
+
+The tools are the plugin's own calls, nothing beside them:
+
+| Tool | What it answers |
+|---|---|
+| `Tree_Children` | an actor's children, a page at a time |
+| `Tap_Mailboxes` | depth and the next queued messages per mailbox |
+| `Lifecycle_Restarts` | restarts per actor, with the exception behind them |
+| `Tap_Types` | the message types seen, and whether Tell allows each |
+| `Tell_<Type>`, `Tap_Ask` | send a message, or send and wait for the reply: only when the host's Tell policy allows it, and logged as every tell is |
+
+Without a Tell policy there are no Tell or Ask tools. `Tap/Tell` itself is a channel the client keeps writing into, so it is not a tool. An agent sends through the typed `Tell` forms instead.
+
+From Bowire 2.12 on, the streams are tools too: `Tap_MonitorMessages`, `Tap_Throughput`, `Lifecycle_Events` and `Log_Events`. A call returns a sample of the stream, never the stream itself: the messages that arrive until `_maxFrames` or `_durationMs`, or until the stream ends. The adapter's options cap both bounds (by default 200 frames and 30 s).
+
 ## Standalone: attach the bowire CLI to a running cluster
 
 Everything above runs embedded — the workbench inside the host. To watch a cluster from the standalone `bowire` CLI instead, add the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Remote`** (it brings Akka.Cluster.Tools; embedded-only users don't need it).

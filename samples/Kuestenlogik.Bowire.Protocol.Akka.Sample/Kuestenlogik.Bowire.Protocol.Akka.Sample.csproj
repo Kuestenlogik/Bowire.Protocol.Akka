@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Kuestenlogik.Bowire" />
+    <PackageReference Include="Kuestenlogik.Bowire.Protocol.Mcp" />
     <PackageReference Include="Akka" />
     <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka\Kuestenlogik.Bowire.Protocol.Akka.csproj" />
   </ItemGroup>

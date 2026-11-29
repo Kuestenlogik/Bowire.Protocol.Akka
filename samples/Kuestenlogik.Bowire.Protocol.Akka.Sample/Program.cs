@@ -7,6 +7,7 @@ using Akka.Configuration;
 using Kuestenlogik.Bowire;
 using Kuestenlogik.Bowire.Protocol.Akka;
 using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
+using Kuestenlogik.Bowire.Protocol.Mcp;
 
 // Three-actor harbour workflow that streams every message into the
 // Bowire workbench's Akka.NET tab:
@@ -25,6 +26,7 @@ using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
 //   4. Or schedule an arrival yourself: Tell → ScheduleArrival
 //   5. Watch the crane jam and restart: Lifecycle → Events, or Lifecycle → Restarts
 //   6. See what runs: Tree → Children, and the Actor tree view below the answer
+//   7. Or let an agent ask: point an MCP client at /bowire/mcp/adapter
 
 // Wire BowireTapMailbox as the global default — every actor created
 // after this lands in the Bowire stream automatically, including
@@ -44,9 +46,14 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<ActorSystem>(_ =>
     ActorSystem.Create("Harbor", ConfigurationFactory.ParseString(TapHocon)));
 builder.Services.AddBowire();
+// The same methods as MCP tools for an agent (#109): the tree, mailboxes,
+// restarts and, where the policy allows, Tell and Ask, each with its typed
+// request; streams as a bounded sample from Bowire 2.12 on.
+builder.Services.AddBowireMcpAdapter(o => o.UpstreamServerUrl = "akka://embedded");
 
 var app = builder.Build();
 app.MapBowire();
+app.MapBowireMcpAdapter();   // http://localhost:5080/bowire/mcp/adapter
 
 var system = app.Services.GetRequiredService<ActorSystem>();
 

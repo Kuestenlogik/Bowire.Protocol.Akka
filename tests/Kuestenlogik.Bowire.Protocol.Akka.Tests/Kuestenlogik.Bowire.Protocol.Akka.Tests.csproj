@@ -13,6 +13,8 @@
     <PackageReference Include="Akka.TestKit" />
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Kuestenlogik.Bowire" />
+    <PackageReference Include="Kuestenlogik.Bowire.Protocol.Mcp" />
+    <PackageReference Include="ModelContextProtocol" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
   </ItemGroup>
   <ItemGroup>

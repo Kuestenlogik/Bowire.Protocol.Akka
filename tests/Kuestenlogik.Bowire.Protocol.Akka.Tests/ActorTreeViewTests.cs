@@ -11,6 +11,13 @@ using Microsoft.Extensions.Logging;
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
 /// <summary>The actor tree view (#100) as a Bowire host serves it, and the detector that mounts it.</summary>
+/// <remarks>
+/// Not side by side with <see cref="McpToolsTests"/>, the other class that maps
+/// a host: Bowire 2.11's MCP adapter reads the plugins of whichever host in the
+/// process mapped last (https://github.com/Kuestenlogik/Bowire/issues/1089,
+/// fixed in 2.12). Drop the collection with the bump to 2.12.
+/// </remarks>
+[Collection("Bowire host")]
 public sealed class ActorTreeViewTests : IAsyncLifetime
 {
     private WebApplication _app = null!;

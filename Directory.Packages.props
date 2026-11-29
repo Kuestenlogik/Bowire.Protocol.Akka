@@ -7,6 +7,10 @@
          types used by DiscoverAsync / InvokeAsync return values. -->
     <PackageVersion Include="Kuestenlogik.Bowire" Version="2.11.0" />
     <PackageVersion Include="Kuestenlogik.Bowire.ManualEntry" Version="2.11.0" />
+    <!-- Sample and tests: Bowire's MCP adapter, which offers the plugin's
+         methods to agents as tools (#109). The plugin itself needs nothing
+         of it. -->
+    <PackageVersion Include="Kuestenlogik.Bowire.Protocol.Mcp" Version="2.11.0" />
 
     <!-- Akka.NET core — IActorRef / Mailbox / Extension contracts.
          Cluster + ClusterClient land here in 0.2.0 when the external-
@@ -23,6 +27,8 @@
     <PackageVersion Include="Akka.TestKit" Version="1.5.75" />
     <!-- Tests only: a protobuf message for the tap's payload rendering (#30); the plugin finds protobuf by reflection. -->
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
+    <!-- Tests only: an MCP client, to call the plugin's tools through the adapter's endpoint as an agent does (#109). Same version Bowire's adapter builds on. -->
+    <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <!-- XPlat coverage collector — drives the dotnet test coverage
          collection flag and drops one cobertura.xml per test project
          for CI / Codecov upload. -->
