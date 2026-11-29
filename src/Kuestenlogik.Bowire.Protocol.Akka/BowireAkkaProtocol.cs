@@ -20,7 +20,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// <c>Kuestenlogik.Bowire.Protocol.Akka.Remote</c> package instead (#27).
 /// </para>
 /// </summary>
-public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
+public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Kuestenlogik.Bowire.Semantics.IBowireSchemaHints
 {
     /// <inheritdoc />
     public BowireManualEntryForm DescribeManualEntry() => AkkaManualEntry.Embedded;
@@ -84,6 +84,10 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
         if (_system is ExtendedActorSystem system)
             BowireAkkaExtensionProvider.Instance.Apply(system).Lifecycle.Start();
     }
+
+    /// <inheritdoc />
+    public IEnumerable<Kuestenlogik.Bowire.Semantics.Annotation> GetSchemaHints(string serviceId, string methodId) =>
+        TapSchemaHints.For(serviceId, methodId);
 
     /// <inheritdoc />
     public Task<List<BowireServiceInfo>> DiscoverAsync(
