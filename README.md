@@ -29,7 +29,7 @@ actor mailbox ─enqueue─▶ BowireTapMailbox ─▶ BowireAkkaExtension ─fa
 
 - .NET 10
 - Akka.NET ≥ 1.5
-- A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.2.1, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
+- A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.11.0, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
 
 ## Install
 
@@ -85,6 +85,8 @@ To see only part of it, give the request a filter; every field is optional:
 ```
 
 `*` stands for any run of characters and a pattern matches the whole value. A path pattern matches the full path (`akka://Harbor/user/dock-*`) or the path from `/user` on; a type pattern the full type name or the simple one. Several patterns of one kind are alternatives, and paths and types must both match. A dead letter's recipient is the dead-letter actor, so a path filter lets dead letters through only if it names that path.
+
+Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
 
 The filter runs before your stream's buffer, not after it: under load the buffer drops its oldest entries, and what the filter keeps out never takes a place there. A narrow filter therefore also keeps the messages you asked for from being dropped.
 

@@ -12,6 +12,7 @@
     <PackageReference Include="Akka" />
     <PackageReference Include="Akka.TestKit" />
     <PackageReference Include="Kuestenlogik.Bowire" />
+    <PackageReference Include="Kuestenlogik.Bowire.ManualEntry" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
   </ItemGroup>
   <ItemGroup>

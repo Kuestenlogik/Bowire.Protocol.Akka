@@ -20,8 +20,11 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// <c>Kuestenlogik.Bowire.Protocol.Akka.Remote</c> package instead (#27).
 /// </para>
 /// </summary>
-public sealed class BowireAkkaProtocol : IBowireProtocol
+public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
 {
+    /// <inheritdoc />
+    public BowireManualEntryForm DescribeManualEntry() => AkkaManualEntry.Embedded;
+
     /// <summary>Service name shown in the Bowire sidebar.</summary>
     public const string TapServiceName = "Tap";
 

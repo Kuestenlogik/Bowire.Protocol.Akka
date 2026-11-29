@@ -33,8 +33,11 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Remote;
 /// the same machine).
 /// </para>
 /// </remarks>
-public sealed class BowireAkkaRemoteProtocol : IBowireProtocol
+public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEntry
 {
+    /// <inheritdoc />
+    public BowireManualEntryForm DescribeManualEntry() => AkkaManualEntry.Remote;
+
     private static readonly ConcurrentDictionary<string, Lazy<Connection>> Connections = new(StringComparer.Ordinal);
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(5);
 
