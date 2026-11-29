@@ -16,6 +16,12 @@
     <PackageReference Include="Akka" />
   </ItemGroup>
 
+  <!-- The actor tree view (#100), served by the workbench from this assembly. -->
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot\actor-tree.js" LogicalName="Kuestenlogik.Bowire.Protocol.Akka.wwwroot.actor-tree.js" />
+    <EmbeddedResource Include="wwwroot\actor-tree.css" LogicalName="Kuestenlogik.Bowire.Protocol.Akka.wwwroot.actor-tree.css" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Tests" />
     <!-- The remote relay reads MonitorMessages requests the same way (#27). -->

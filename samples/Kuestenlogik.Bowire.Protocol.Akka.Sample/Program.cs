@@ -24,6 +24,7 @@ using Kuestenlogik.Bowire.Protocol.Akka.Sample.Actors;
 //   3. Stream the Tap → MonitorMessages method
 //   4. Or schedule an arrival yourself: Tell → ScheduleArrival
 //   5. Watch the crane jam and restart: Lifecycle → Events, or Lifecycle → Restarts
+//   6. See what runs: Tree → Children, and the Actor tree view below the answer
 
 // Wire BowireTapMailbox as the global default — every actor created
 // after this lands in the Bowire stream automatically, including

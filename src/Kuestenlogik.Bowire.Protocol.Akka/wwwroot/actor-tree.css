@@ -1,0 +1,86 @@
+/* Copyright 2026 Küstenlogik
+   SPDX-License-Identifier: Apache-2.0
+   The actor tree (#100). Colours come from the workbench's theme variables,
+   so light and dark follow it without a rule of their own. */
+
+.akka-tree {
+    font-size: 13px;
+    color: var(--bowire-text, #1a1a2a);
+    padding: 8px 12px;
+    overflow: auto;
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.akka-tree-status:empty { display: none; }
+
+.akka-tree-status {
+    color: var(--bowire-text-secondary, #6a6a82);
+    padding: 4px 0 8px;
+}
+
+.akka-tree-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 16px;
+}
+
+.akka-tree > .akka-tree-list { padding-left: 0; }
+
+.akka-tree-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+.akka-tree-row:hover { background: var(--bowire-surface-hover, rgba(0, 0, 0, 0.05)); }
+
+.akka-tree-caret {
+    width: 16px;
+    border: 0;
+    background: none;
+    color: var(--bowire-text-secondary, #6a6a82);
+    cursor: pointer;
+    padding: 0;
+    font: inherit;
+}
+
+.akka-tree-caret:disabled { cursor: default; }
+
+.akka-tree-name { font-weight: 500; }
+
+.akka-tree-type {
+    color: var(--bowire-text-secondary, #6a6a82);
+    font-family: var(--bowire-font-mono, ui-monospace, monospace);
+    font-size: 12px;
+}
+
+.akka-tree-badge {
+    border-radius: 8px;
+    padding: 0 6px;
+    font-size: 11px;
+    line-height: 16px;
+    background: var(--bowire-surface, rgba(0, 0, 0, 0.06));
+    color: var(--bowire-text-secondary, #6a6a82);
+}
+
+.akka-tree-depth { background: var(--bowire-accent-subtle, rgba(139, 125, 255, 0.14)); color: var(--bowire-accent-text, #5b4dd6); }
+.akka-tree-restarts { background: var(--bowire-warning-bg, rgba(251, 191, 36, 0.12)); color: var(--bowire-warning, #b7791f); }
+.akka-tree-tapped { background: var(--bowire-success-bg, rgba(52, 211, 153, 0.12)); color: var(--bowire-success, #12805c); }
+.akka-tree-tell { background: var(--bowire-error-bg, rgba(248, 113, 113, 0.12)); color: var(--bowire-error, #c53030); }
+
+.akka-tree-more { padding: 2px 0 2px 22px; }
+
+.akka-tree-more-button {
+    border: 1px solid var(--bowire-border, #d0d0dc);
+    background: none;
+    color: var(--bowire-accent-text, #5b4dd6);
+    border-radius: 4px;
+    padding: 1px 8px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+}

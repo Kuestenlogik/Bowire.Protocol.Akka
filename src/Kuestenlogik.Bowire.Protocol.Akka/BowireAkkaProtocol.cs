@@ -174,6 +174,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
         List<BowireServiceInfo> services =
         [
             new BowireServiceInfo(Name: TapServiceName, Package: Id, Methods: methods),
+            TreeMethods.Service(Id),
             LifecycleMethods.Service(Id),
             LogMethods.Service(Id, _system.EventStream.LogLevel),
         ];
@@ -189,6 +190,11 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry
     {
         if (string.Equals(service, TellServiceName, StringComparison.Ordinal))
             return TellTypedAsync(method, jsonMessages, ct);
+
+        if (TreeMethods.IsTree(service)
+            && string.Equals(method, TreeMethods.ChildrenMethodName, StringComparison.Ordinal)
+            && _system is ExtendedActorSystem treed)
+            return Task.FromResult(TreeMethods.Children(BowireAkkaExtensionProvider.Instance.Apply(treed).Tree, jsonMessages));
 
         if (LifecycleMethods.IsLifecycle(service)
             && string.Equals(method, LifecycleMethods.RestartsMethodName, StringComparison.Ordinal)

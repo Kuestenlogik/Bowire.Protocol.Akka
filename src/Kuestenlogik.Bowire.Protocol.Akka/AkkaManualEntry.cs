@@ -55,6 +55,13 @@ public static class AkkaManualEntry
             Description = "The message types the tap has seen while somebody watched.",
             BodyExample = "{}",
         },
+        new BowireManualCallKind("tree", "Actor tree", "Unary")
+        {
+            Service = TreeMethods.ServiceName,
+            Method = TreeMethods.ChildrenMethodName,
+            Description = "An actor's children a page at a time, each with its type, child count, mailbox depth and restarts.",
+            BodyExample = """{ "path": "/user", "pageSize": 100, "pageToken": "" }""",
+        },
         new BowireManualCallKind("lifecycle", "Lifecycle events", "ServerStreaming")
         {
             Service = LifecycleMethods.ServiceName,

@@ -67,6 +67,7 @@ public sealed class ManualEntryTests : IAsyncLifetime
             ["Tap/Throughput"] = "ServerStreaming",
             ["Tap/Mailboxes"] = "Unary",
             ["Tap/Types"] = "Unary",
+            ["Tree/Children"] = "Unary",
             ["Lifecycle/Events"] = "ServerStreaming",
             ["Lifecycle/Restarts"] = "Unary",
             ["Log/Events"] = "ServerStreaming",

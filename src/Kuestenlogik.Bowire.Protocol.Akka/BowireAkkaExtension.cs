@@ -70,6 +70,7 @@ public sealed class BowireAkkaExtension : IExtension
         // the plugin starts in a host or somebody asks (#101).
         Lifecycle = new LifecycleTracker(system);
         Log = new LogTap(system);
+        Tree = new ActorTree(system, this);
 
         // The dead-letter bridge is NOT spawned here (#33). With the tap as
         // the *global* default mailbox this constructor runs while the root
@@ -103,6 +104,12 @@ public sealed class BowireAkkaExtension : IExtension
 
     /// <summary>The actor system's own log events, while somebody watches (#102).</summary>
     public LogTap Log { get; }
+
+    /// <summary>The live actor hierarchy, read on request (#100).</summary>
+    public ActorTree Tree { get; }
+
+    /// <summary>Whether the actor at this full path has a tap mailbox, so its messages can be watched.</summary>
+    public bool IsTapped(string path) => _mailboxes.ContainsKey(path);
 
     /// <summary>
     /// What the workbench may send into this actor system (#32), or null —

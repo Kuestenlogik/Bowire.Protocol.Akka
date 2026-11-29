@@ -1,0 +1,263 @@
+// Copyright 2026 Küstenlogik
+// SPDX-License-Identifier: Apache-2.0
+//
+// The actor tree (#100): a viewer for Tree/Children answers. It shows the
+// page it was given, loads an actor's children when it is expanded, a page
+// at a time with "show more", and follows starts, stops and restarts live
+// through Lifecycle/Events where the host publishes them. Every read goes
+// through the plugin's own calls, as the CLI or MCP would make them.
+(function () {
+    'use strict';
+
+    var KIND = 'akka.actor-tree';
+    var PAGE_SIZE = 200;
+
+    function prefix() {
+        var cfg = window.__BOWIRE_CONFIG__ || {};
+        return cfg.prefix || '';
+    }
+
+    function el(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = text;
+        return e;
+    }
+
+    function simpleName(type) {
+        if (!type) return '';
+        var cut = Math.max(type.lastIndexOf('.'), type.lastIndexOf('+'));
+        return cut < 0 ? type : type.substring(cut + 1);
+    }
+
+    function parse(data) {
+        if (data && typeof data === 'object') return data;
+        try { return JSON.parse(data); } catch (e) { return null; }
+    }
+
+    function parentOf(path) {
+        var cut = path.lastIndexOf('/');
+        return cut <= 0 ? '/' : path.substring(0, cut);
+    }
+
+    function fromRoot(path) {
+        // akka://Harbor/user/dock-1 → /user/dock-1
+        var scheme = path.indexOf('://');
+        if (scheme < 0) return path;
+        var slash = path.indexOf('/', scheme + 3);
+        return slash < 0 ? '/' : path.substring(slash);
+    }
+
+    function mount(container, ctx) {
+        var host = (ctx && ctx.host) || { fetch: window.fetch.bind(window) };
+        // No theme of its own: the workbench's variables reach the tree, and
+        // a data-theme here would pin them to one mode.
+        var root = el('div', 'akka-tree');
+        var status = el('div', 'akka-tree-status');
+        var list = el('ul', 'akka-tree-list');
+        list.setAttribute('role', 'tree');
+        root.appendChild(status);
+        root.appendChild(list);
+        container.appendChild(root);
+
+        // path → { li, childList, expanded, loaded }
+        var nodes = Object.create(null);
+        var rootPath = null;
+        var live = null;
+        var closed = false;
+
+        async function children(path, pageToken) {
+            var body = { path: path, pageSize: PAGE_SIZE };
+            if (pageToken) body.pageToken = pageToken;
+            var resp = await host.fetch(prefix() + '/api/invoke', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ protocol: 'akka', service: 'Tree', method: 'Children', messages: [JSON.stringify(body)] })
+            });
+            var result = await resp.json();
+            return parse(result && result.response) || { nodes: [] };
+        }
+
+        function badge(cls, text, title) {
+            var b = el('span', 'akka-tree-badge ' + cls, text);
+            if (title) b.title = title;
+            return b;
+        }
+
+        function renderRow(node) {
+            var li = el('li', 'akka-tree-node');
+            li.setAttribute('role', 'treeitem');
+            li.dataset.path = node.path;
+            var row = el('div', 'akka-tree-row');
+            var caret = el('button', 'akka-tree-caret', node.children > 0 ? '▸' : '');
+            caret.type = 'button';
+            caret.disabled = node.children === 0;
+            caret.setAttribute('aria-label', 'Expand ' + node.name);
+            row.appendChild(caret);
+            row.appendChild(el('span', 'akka-tree-name', node.name));
+            if (node.actorType) {
+                var type = el('span', 'akka-tree-type', simpleName(node.actorType));
+                type.title = node.actorType;
+                row.appendChild(type);
+            }
+            if (node.children > 0) row.appendChild(badge('akka-tree-count', String(node.children), node.children + ' children'));
+            if (node.mailboxDepth > 0) row.appendChild(badge('akka-tree-depth', '✉ ' + node.mailboxDepth, node.mailboxDepth + ' messages waiting'));
+            if (node.restarts > 0) row.appendChild(badge('akka-tree-restarts', '↻ ' + node.restarts, 'Restarted ' + node.restarts + ' times'));
+            if (node.tapped) row.appendChild(badge('akka-tree-tapped', 'tap', 'Its messages can be watched with Tap/MonitorMessages'));
+            if (node.tellAllowed) row.appendChild(badge('akka-tree-tell', 'tell', 'The host allows Tell to it'));
+            row.title = node.path;
+            li.appendChild(row);
+
+            var childList = el('ul', 'akka-tree-list');
+            childList.setAttribute('role', 'group');
+            childList.hidden = true;
+            li.appendChild(childList);
+
+            var entry = nodes[node.path] || {};
+            entry.li = li;
+            entry.childList = childList;
+            entry.caret = caret;
+            entry.expanded = !!entry.expanded;
+            nodes[node.path] = entry;
+
+            caret.addEventListener('click', function () { toggle(node.path); });
+            if (entry.expanded && node.children > 0) {
+                // Re-rendered after a change: open again what was open.
+                entry.expanded = false;
+                toggle(node.path);
+            }
+            return li;
+        }
+
+        async function fill(target, path, pageToken) {
+            var page;
+            try {
+                page = await children(path, pageToken);
+            } catch (e) {
+                status.textContent = 'Could not load the children of ' + path + '.';
+                return;
+            }
+            if (closed) return;
+            if (!pageToken) target.textContent = '';
+            append(target, path, page);
+        }
+
+        // A page's rows, and "show more" where the actor has further children.
+        function append(target, path, page) {
+            var more = target.querySelector(':scope > .akka-tree-more');
+            if (more) more.remove();
+            (page.nodes || []).forEach(function (n) { target.appendChild(renderRow(n)); });
+            if (page.nextPageToken) {
+                var li = el('li', 'akka-tree-more');
+                var button = el('button', 'akka-tree-more-button', 'Show more');
+                button.type = 'button';
+                button.addEventListener('click', function () { fill(target, path, page.nextPageToken); });
+                li.appendChild(button);
+                target.appendChild(li);
+            }
+        }
+
+        function toggle(path) {
+            var entry = nodes[path];
+            if (!entry || !entry.childList) return;
+            entry.expanded = !entry.expanded;
+            entry.caret.textContent = entry.expanded ? '▾' : '▸';
+            entry.li.setAttribute('aria-expanded', entry.expanded ? 'true' : 'false');
+            entry.childList.hidden = !entry.expanded;
+            if (entry.expanded) fill(entry.childList, path, null);
+        }
+
+        // A start, stop or restart under an open actor: read that actor's
+        // children again, once per frame however many events came in it.
+        var stale = Object.create(null);
+        var scheduled = false;
+        function changed(event) {
+            if (!event || !event.path) return;
+            stale[parentOf(fromRoot(event.path))] = true;
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(function () {
+                scheduled = false;
+                var parents = Object.keys(stale);
+                stale = Object.create(null);
+                parents.forEach(function (parent) {
+                    if (parent === rootPath) { fill(list, rootPath, null); return; }
+                    var entry = nodes[parent];
+                    if (entry && entry.expanded) fill(entry.childList, parent, null);
+                });
+            });
+        }
+
+        async function follow(path) {
+            if (live && live.return) { try { live.return(); } catch (e) { /* closing */ } }
+            if (!host.subscribeSse) return;
+            var pattern = path === '/' ? '*' : path + '/*';
+            var messages = JSON.stringify([JSON.stringify({ paths: [pattern] })]);
+            var url = prefix() + '/api/invoke/stream?protocol=akka&service=Lifecycle&method=Events&messages=' + encodeURIComponent(messages);
+            var stream = host.subscribeSse(url);
+            live = stream;
+            try {
+                for await (var envelope of stream) {
+                    if (closed || live !== stream) return;
+                    var data = parse(envelope && envelope.data);
+                    if (data && data.__bowireStreamError) {
+                        status.textContent = 'Live updates need akka.actor.telemetry.enabled = on in the host.';
+                        return;
+                    }
+                    changed(data);
+                }
+            } catch (e) {
+                // The stream ended; the tree stays as last read.
+            }
+        }
+
+        function show(page) {
+            if (!page || !page.parent) {
+                status.textContent = 'No such actor.';
+                list.textContent = '';
+                return;
+            }
+            status.textContent = '';
+            rootPath = page.parent.path || '/';
+            list.textContent = '';
+            // The root's two guardians: /user open, /system closed.
+            if (rootPath === '/') (nodes['/user'] = nodes['/user'] || {}).expanded = true;
+            append(list, rootPath, page);
+            follow(rootPath);
+        }
+
+        (async function () {
+            try {
+                for await (var frame of ctx.frames$) {
+                    if (closed) return;
+                    show(parse(frame && frame.data));
+                }
+            } catch (e) {
+                // Unmounted.
+            }
+        })();
+
+        return function () {
+            closed = true;
+            if (live && live.return) { try { live.return(); } catch (e) { /* closing */ } }
+            root.remove();
+        };
+    }
+
+    var framework = window.BowireExtensions || window.__bowireExtFramework;
+    if (!framework || typeof framework.register !== 'function') {
+        console.warn('[akka-tree] extension framework not present; skipping registration');
+        return;
+    }
+    framework.register({
+        id: 'kuestenlogik.akka-tree',
+        bowireApi: '1.x',
+        kind: KIND,
+        viewer: {
+            label: 'Actor tree',
+            icon: 'list-tree',
+            selectionMode: 'single',
+            mount: mount
+        }
+    });
+})();

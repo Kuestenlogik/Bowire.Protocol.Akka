@@ -14,6 +14,7 @@ Bowire protocol plugin for **[Akka.NET](https://getakka.net/)** actor systems. S
 - **DeadLetters capture** — the extension subscribes to the actor system's `EventStream` and republishes every `Akka.Event.DeadLetter` through the same channel with `IsDeadLetter = true`, so undeliverable messages surface without any per-actor opt-in.
 - **`IExtension` integration** — `BowireAkkaExtension` owns the active subscriber list and the dead-letter bridge. When nobody is watching, each enqueue costs a single subscriber-count check; the message is only marshalled once at least one subscriber is attached.
 - **Bowire streaming pane** — `BowireAkkaProtocol` exposes two server-streaming methods — `Tap/MonitorMessages` yields `TappedMessage` envelopes as JSON, `Tap/Throughput` messages per second per actor — and one unary method, `Tap/Mailboxes`, that shows what is waiting in each tapped mailbox.
+- **Actor tree** — `Tree/Children` lists the live hierarchy a page at a time; the workbench shows it as a tree that loads on expand and follows changes live.
 - **Lifecycle** — `Lifecycle/Events` streams actors starting, stopping, restarting and resuming, with the supervisor's directive and the exception behind it; `Lifecycle/Restarts` lists which actors restarted how often. Both read Akka's own actor telemetry.
 - **Log** — `Log/Events` streams the actor system's own log events, filterable by level, source and actor path.
 
@@ -88,7 +89,7 @@ To see only part of it, give the request a filter; every field is optional:
 
 `*` stands for any run of characters and a pattern matches the whole value. A path pattern matches the full path (`akka://Harbor/user/dock-*`) or the path from `/user` on; a type pattern the full type name or the simple one. Several patterns of one kind are alternatives, and paths and types must both match. A dead letter's recipient is the dead-letter actor, so a path filter lets dead letters through only if it names that path.
 
-Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen, the lifecycle, the restarts, the log and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
+Without discovering first, Compose offers the same calls by hand: watching, throughput, the mailboxes, the types seen, the tree, the lifecycle, the restarts, the log and Tell, each with its request as an example to edit. The remote plugin offers the message stream only.
 
 The filter runs before your stream's buffer, not after it: under load the buffer drops its oldest entries, and what the filter keeps out never takes a place there. A narrow filter therefore also keeps the messages you asked for from being dropped.
 
@@ -124,6 +125,18 @@ The counts are taken where the tap sees the message, not from the message stream
 ```
 
 All fields are optional; `head` is clamped to 0–100 (default 5). Nothing is taken off a queue: the head is read from a snapshot, and the actor goes on processing every message in the order it was sent. The view knows a mailbox from the moment the actor is created until it stops — registering it is the only cost, once per actor, none per message.
+
+### The actor tree
+
+`Tree/Children` lists an actor's children in name order: each with its type, how many children it has, the messages waiting in its mailbox, its restarts (with actor telemetry on), and whether it is tapped and whether Tell may reach it. It sees every actor, tapped or not, read through Akka's public API. Ask for `/` to get the two guardians, `/user` (the default) or any actor's path:
+
+```json
+{ "path": "/user/dock-1", "pageSize": 100, "pageToken": "" }
+```
+
+A large parent comes a page at a time: `nextPageToken` names the last child on the page, so a child that starts or stops between two pages never shows twice or goes missing.
+
+In the workbench, the answer comes with the **Actor tree** view: expand an actor to load its children, "show more" for the next page, and with actor telemetry on, the open part of the tree follows starts, stops and restarts live through `Lifecycle/Events`.
 
 ### Starts, stops, restarts and the exception behind each
 
