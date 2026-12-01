@@ -67,3 +67,24 @@ public sealed record RemoteStreamFrame(string SubscriptionId, string Frame);
 
 /// <summary>The host's stream ended.</summary>
 public sealed record RemoteStreamEnded(string SubscriptionId);
+
+// ---- #113: one tap across every node that runs the relay ----
+
+/// <summary>
+/// Subscribe the tap on every node whose relay the ClusterClient reaches
+/// (sent with SendToAll), or renew it there; a node's relay that is not in
+/// <paramref name="Nodes"/> (when any are named) stays out.
+/// </summary>
+public sealed record RemoteClusterTapSubscribe(
+    string SubscriptionId,
+    IReadOnlyList<string> Paths,
+    IReadOnlyList<string> MessageTypes,
+    bool IncludeDeadLetters,
+    int PayloadFormat,
+    IReadOnlyList<string> Nodes);
+
+/// <summary>One tapped message, with the node it was tapped on.</summary>
+public sealed record RemoteNodeTapped(string Node, RemoteTapped Tapped);
+
+/// <summary>A node's relay confirms the subscription, and keeps it alive while nothing happens.</summary>
+public sealed record RemoteNodeAlive(string SubscriptionId, string Node);

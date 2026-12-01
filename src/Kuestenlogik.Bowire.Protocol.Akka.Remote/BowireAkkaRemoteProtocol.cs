@@ -82,7 +82,30 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         var discovered = await connection.Client.Ask<RemoteDiscovered>(
             new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteDiscover()), InvokeTimeout, ct).ConfigureAwait(false);
         var services = JsonSerializer.Deserialize<List<BowireServiceInfo>>(discovered.ServicesJson) ?? [];
-        return [.. services.Select(s => s with { Package = Id })];
+        return [.. services.Select(s => s with { Package = Id, Methods = [.. s.Methods.Select(WithNodeFields)] })];
+    }
+
+    // #113 — over the remote tap the message stream spans every node with a
+    // relay: two fields the embedded method has no use for.
+    private static BowireMethodInfo WithNodeFields(BowireMethodInfo method)
+    {
+        if (method.Name != BowireAkkaProtocol.MonitorMethodName) return method;
+        var fields = method.InputType.Fields;
+        var next = fields.Count == 0 ? 1 : fields.Max(f => f.Number) + 1;
+        return method with
+        {
+            InputType = method.InputType with
+            {
+                Fields =
+                [
+                    .. fields,
+                    new BowireFieldInfo("nodes", next, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
+                    { Description = "Only these nodes, by address (e.g. akka.tcp://Harbor@10.0.0.5:4053); none for every node that runs the relay." },
+                    new BowireFieldInfo("nodeEvents", next + 1, "bool", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+                    { Description = "Also send a frame when a node's relay joins the stream and when one goes quiet for longer than the lease (default false)." },
+                ],
+            },
+        };
     }
 
     /// <inheritdoc />
@@ -125,42 +148,87 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
             yield break;
         }
 
+        // #113 — the tap on every node that runs the relay: subscribed and
+        // renewed with SendToAll, so a node that joins is picked up at the
+        // next renewal and one that leaves drops out; every frame names its
+        // node.
         var filter = BowireAkkaProtocol.ReadMonitorRequest(jsonMessages);
-        var subscribe = new RemoteTapSubscribe(
+        var (nodes, nodeEvents) = ReadNodeOptions(jsonMessages);
+        var subscribe = new RemoteClusterTapSubscribe(
             SubscriptionId: Guid.NewGuid().ToString("N"),
             Paths: filter?.Paths ?? [],
             MessageTypes: filter?.MessageTypes ?? [],
             IncludeDeadLetters: filter?.IncludeDeadLetters ?? true,
-            PayloadFormat: (int)BowireAkkaProtocol.ReadPayloadFormat(jsonMessages));
+            PayloadFormat: (int)BowireAkkaProtocol.ReadPayloadFormat(jsonMessages),
+            Nodes: nodes);
 
-        var inbox = Channel.CreateBounded<RemoteTapped>(new BoundedChannelOptions(1024)
+        var inbox = Channel.CreateBounded<object>(new BoundedChannelOptions(1024)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
         });
-        var receiver = connection.System.ActorOf(Props.Create(() => new Receiver(inbox.Writer)));
-        var send = new ClusterClient.Send(BowireRemoteTap.RelayPath, subscribe);
+        var receiver = connection.System.ActorOf(Props.Create(() => new ClusterReceiver(inbox.Writer)));
+        var send = new ClusterClient.SendToAll(BowireRemoteTap.RelayPath, subscribe);
         connection.Client.Tell(send, receiver);
 
         using var renew = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _ = RenewAsync(connection.Client, send, receiver, renew.Token);
         try
         {
-            await foreach (var m in inbox.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            await foreach (var item in inbox.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
-                yield return JsonSerializer.Serialize(new TappedMessage(
-                    m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp, m.IsDeadLetter, Parse(m.PayloadJson)));
+                switch (item)
+                {
+                    case RemoteNodeTapped t:
+                        var m = t.Tapped;
+                        var frame = JsonSerializer.SerializeToNode(new TappedMessage(
+                            m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp, m.IsDeadLetter, Parse(m.PayloadJson)))!.AsObject();
+                        frame["node"] = t.Node;
+                        yield return frame.ToJsonString();
+                        break;
+                    case NodeStatus status when nodeEvents:
+                        yield return new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["kind"] = "node", ["node"] = status.Node, ["status"] = status.Status,
+                        }.ToJsonString();
+                        break;
+                }
             }
         }
         finally
         {
             await renew.CancelAsync().ConfigureAwait(false);
-            connection.Client.Tell(new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteTapUnsubscribe(subscribe.SubscriptionId)));
+            connection.Client.Tell(new ClusterClient.SendToAll(BowireRemoteTap.RelayPath, new RemoteTapUnsubscribe(subscribe.SubscriptionId)));
             connection.System.Stop(receiver);
         }
     }
 
-    /// <inheritdoc />
+    // #113 — which nodes to tap (none: all), and whether nodes subscribing
+    // and going away come through as frames of their own.
+    private static (IReadOnlyList<string> Nodes, bool NodeEvents) ReadNodeOptions(List<string> jsonMessages)
+    {
+        var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : null;
+        if (string.IsNullOrWhiteSpace(body)) return ([], false);
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return ([], false);
+            List<string> nodes = root.TryGetProperty("nodes", out var n) && n.ValueKind == JsonValueKind.Array
+                ? [.. n.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!)]
+                : [];
+            var events = root.TryGetProperty("nodeEvents", out var e) && e.ValueKind == JsonValueKind.True;
+            return (nodes, events);
+        }
+        catch (JsonException)
+        {
+            return ([], false);
+        }
+    }
+
+    /// <summary>A node subscribing to a cluster-wide tap, or going quiet for longer than the lease.</summary>
+    private sealed record NodeStatus(string Node, string Status);
+
     private static async IAsyncEnumerable<string> RelayedStreamAsync(
         Connection connection, string service, string method, List<string> jsonMessages, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -197,7 +265,7 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         // Read-only: the remote tap never sends into the cluster.
         Task.FromResult<IBowireChannel?>(null);
 
-    private static async Task RenewAsync(IActorRef client, ClusterClient.Send subscribe, IActorRef receiver, CancellationToken ct)
+    private static async Task RenewAsync(IActorRef client, object subscribe, IActorRef receiver, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(BowireRemoteTap.KeepAliveInterval);
         try
@@ -320,6 +388,49 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
             Receive<RemoteTapped>(m => _writer.TryWrite(m));
             Receive<RemoteTapAlive>(_ => { /* the relay is there; nothing to show */ });
         }
+
+        protected override void PostStop() => _writer.TryComplete();
+    }
+
+    // #113 — the frames of every node's relay, and which nodes are in the
+    // stream: a node's first word subscribes it, a node not heard of for
+    // longer than the lease is gone.
+    private sealed class ClusterReceiver : ReceiveActor, IWithTimers
+    {
+        private sealed record Check;
+
+        private readonly ChannelWriter<object> _writer;
+        private readonly Dictionary<string, DateTime> _lastHeard = new(StringComparer.Ordinal);
+
+        public ITimerScheduler Timers { get; set; } = null!;
+
+        public ClusterReceiver(ChannelWriter<object> writer)
+        {
+            _writer = writer;
+            Receive<RemoteNodeTapped>(t =>
+            {
+                Heard(t.Node);
+                _writer.TryWrite(t);
+            });
+            Receive<RemoteNodeAlive>(a => Heard(a.Node));
+            Receive<Check>(_ =>
+            {
+                var now = DateTime.UtcNow;
+                foreach (var (node, at) in _lastHeard.Where(kv => now - kv.Value > BowireRemoteTap.Lease).ToList())
+                {
+                    _lastHeard.Remove(node);
+                    _writer.TryWrite(new NodeStatus(node, "gone"));
+                }
+            });
+        }
+
+        private void Heard(string node)
+        {
+            if (!_lastHeard.ContainsKey(node)) _writer.TryWrite(new NodeStatus(node, "subscribed"));
+            _lastHeard[node] = DateTime.UtcNow;
+        }
+
+        protected override void PreStart() => Timers.StartPeriodicTimer("check", new Check(), BowireRemoteTap.KeepAliveInterval);
 
         protected override void PostStop() => _writer.TryComplete();
     }

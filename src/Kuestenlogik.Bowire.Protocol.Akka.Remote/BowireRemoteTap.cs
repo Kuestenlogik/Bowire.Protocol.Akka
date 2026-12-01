@@ -164,7 +164,23 @@ public static class BowireRemoteTap
                     existing.Forward(s);
                     return;
                 }
-                var child = Context.ActorOf(Props.Create(() => new SubscriptionActor(system, s, Sender, _lease, _heartbeat)));
+                var child = Context.ActorOf(Props.Create(() => new SubscriptionActor(system, s, Sender, _lease, _heartbeat, null)));
+                Context.Watch(child);
+                _subscriptions[s.SubscriptionId] = child;
+            });
+            // #113 — the same tap on every node, sent with SendToAll: each
+            // node's relay answers with its own address on every frame.
+            var self = global::Akka.Cluster.Cluster.Get(system).SelfAddress.ToString();
+            Receive<RemoteClusterTapSubscribe>(s =>
+            {
+                if (s.Nodes.Count > 0 && !s.Nodes.Contains(self, StringComparer.Ordinal)) return;
+                if (_subscriptions.TryGetValue(s.SubscriptionId, out var existing))
+                {
+                    existing.Forward(s);
+                    return;
+                }
+                var request = new RemoteTapSubscribe(s.SubscriptionId, s.Paths, s.MessageTypes, s.IncludeDeadLetters, s.PayloadFormat);
+                var child = Context.ActorOf(Props.Create(() => new SubscriptionActor(system, request, Sender, _lease, _heartbeat, self)));
                 Context.Watch(child);
                 _subscriptions[s.SubscriptionId] = child;
             });
@@ -203,8 +219,12 @@ public static class BowireRemoteTap
 
         public ITimerScheduler Timers { get; set; } = null!;
 
-        public SubscriptionActor(ExtendedActorSystem system, RemoteTapSubscribe request, IActorRef client, TimeSpan lease, TimeSpan heartbeat)
+        // Set for a cluster-wide tap (#113): the node every frame names.
+        private readonly string? _node;
+
+        public SubscriptionActor(ExtendedActorSystem system, RemoteTapSubscribe request, IActorRef client, TimeSpan lease, TimeSpan heartbeat, string? node)
         {
+            _node = node;
             _lease = lease;
             _heartbeat = heartbeat;
             _extension = BowireAkkaExtensionProvider.Instance.Apply(system);
@@ -230,13 +250,19 @@ public static class BowireRemoteTap
             Receive<Tapped>(t =>
             {
                 var m = t.Message;
-                _client.Tell(new RemoteTapped(_id, m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp,
-                    m.IsDeadLetter, m.PayloadJson?.GetRawText()));
+                var tapped = new RemoteTapped(_id, m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp,
+                    m.IsDeadLetter, m.PayloadJson?.GetRawText());
+                _client.Tell(_node is null ? tapped : new RemoteNodeTapped(_node, tapped));
                 _lastSent = DateTime.UtcNow;
             });
             Receive<RemoteTapSubscribe>(_ =>
             {
                 // A renewal: its sender is the current way back to the client.
+                _client = Sender;
+                _lastRenewal = DateTime.UtcNow;
+            });
+            Receive<RemoteClusterTapSubscribe>(_ =>
+            {
                 _client = Sender;
                 _lastRenewal = DateTime.UtcNow;
             });
@@ -249,7 +275,7 @@ public static class BowireRemoteTap
                 }
                 if (DateTime.UtcNow - _lastSent >= _heartbeat)
                 {
-                    _client.Tell(new RemoteTapAlive(_id));
+                    _client.Tell(Alive());
                     _lastSent = DateTime.UtcNow;
                 }
             });
@@ -257,10 +283,12 @@ public static class BowireRemoteTap
 
         protected override void PreStart()
         {
-            _client.Tell(new RemoteTapAlive(_id));
+            _client.Tell(Alive());
             var tick = TimeSpan.FromTicks(Math.Clamp(Math.Min(_lease.Ticks, _heartbeat.Ticks) / 4, TimeSpan.FromMilliseconds(100).Ticks, TimeSpan.FromSeconds(1).Ticks));
             Timers.StartPeriodicTimer("tick", new Tick(), tick);
         }
+
+        private object Alive() => _node is null ? new RemoteTapAlive(_id) : new RemoteNodeAlive(_id, _node);
 
         protected override void PostStop()
         {
