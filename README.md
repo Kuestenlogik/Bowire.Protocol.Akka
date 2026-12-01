@@ -299,7 +299,21 @@ builder.Services.AddBowireAkkaCluster();
 - **`Cluster/Members`** — every member as this node sees it: address, roles, status (`joining`, `up`, `weakly-up`, `leaving`, `exiting`, `down`, `removed`), whether this node can reach it, and its app version; the leader and the leader of each role. `{ "roles": ["office"] }` narrows it to members with one of the roles.
 - **`Cluster/Events`** — members joining, coming up, leaving, exiting, being downed and removed, becoming unreachable and reachable again, and leader and role leader changes, as they happen. It starts with the current members as events; `{ "initialState": false }` follows changes only.
 
-On an actor system that does not run the cluster provider, both answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
+The same package adds a `Sharding` service for the entity types this node runs sharding for:
+
+- **`Sharding/Regions`** — which node holds which shard of each type, how many entities each shard has, the shards a region failed to start, and whether entities are remembered (`akka.cluster.sharding.remember-entities`). `{ "entityIds": true }` also lists the entity ids of this node's shards; `typeNames` narrows it to some types.
+- **`Sharding/Tell`** — a message to one entity by type name and entity id, through its shard region as a `ShardingEnvelope` (Akka.NET routes it with any message extractor). Off unless the host's Tell policy allows the entity's path, `/system/sharding/<type>/<shard>/<id>`, and the message type:
+
+  ```hocon
+  bowire.akka.tell {
+    paths = ["/system/sharding/orders/*"]
+    message-types = ["Harbor.Orders.Cancel, Harbor"]
+  }
+  ```
+
+  Every tell is logged like the others.
+
+On an actor system that does not run the cluster provider, these methods answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
 
 ## Standalone: attach the bowire CLI to a running cluster
 

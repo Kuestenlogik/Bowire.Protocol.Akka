@@ -22,27 +22,35 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         // they have nothing to show, which is the answer to "is this a
         // cluster at all?".
         yield return ClusterMethods.Service(package);
+        yield return ShardingMethods.Service(package);
     }
 
     /// <inheritdoc />
-    public bool Offers(string service) => ClusterMethods.IsCluster(service);
+    public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service);
 
     /// <inheritdoc />
     public Task<InvokeResult> InvokeAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(system);
-        if (string.Equals(method, ClusterMethods.MembersMethodName, StringComparison.Ordinal))
+        if (ShardingMethods.IsSharding(service))
+        {
+            if (string.Equals(method, ShardingMethods.RegionsMethodName, StringComparison.Ordinal))
+                return ShardingMethods.RegionsAsync(system, jsonMessages, ct);
+            if (string.Equals(method, ShardingMethods.TellMethodName, StringComparison.Ordinal))
+                return Task.FromResult(ShardingMethods.Tell(system, jsonMessages));
+        }
+        else if (string.Equals(method, ClusterMethods.MembersMethodName, StringComparison.Ordinal))
             return Task.FromResult(ClusterMethods.Members(system, jsonMessages));
         return Task.FromResult(new InvokeResult(
             Response: null, DurationMs: 0, Status: "NotFound",
-            Metadata: new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = $"Cluster/{method} is not a unary method." }));
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = $"{service}/{method} is not a unary method." }));
     }
 
     /// <inheritdoc />
     public IAsyncEnumerable<string> StreamAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(system);
-        return string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal)
+        return ClusterMethods.IsCluster(service) && string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal)
             ? ClusterMethods.EventsAsync(system, jsonMessages, ct)
             : AsyncEnumerable.Empty<string>();
     }
