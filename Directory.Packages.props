@@ -24,9 +24,10 @@
     <!-- Test-only -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
-    <!-- Akka.TestKit gives us TestProbe + ExpectMsg without needing
-         the xunit-specific TestKit base class (Akka.TestKit.Xunit3
-         doesn't exist; xunit2 base would conflict with xunit.v3). -->
+    <!-- Akka.TestKit: probes for the remote relay's actors (Remote.Tests),
+         through the plain TestKitBase with xunit assertions (XunitTestKit)
+         — Akka.TestKit.Xunit3 doesn't exist, the xunit2 base would conflict
+         with xunit.v3. -->
     <PackageVersion Include="Akka.TestKit" Version="1.5.75" />
     <!-- Tests only (#131): a host with Akka.Management started, for the
          CLI to find the relay and the seed nodes through. -->
