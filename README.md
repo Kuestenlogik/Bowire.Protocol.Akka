@@ -337,6 +337,13 @@ And a read-only `DistributedData` service for the replicator's state, whose valu
 - **`DistributedData/Get`** — a key's value with its CRDT type and a readable rendering: a counter its number (as text, it may exceed 2^53), a flag its state, a set its elements, a register its value with who wrote it when, a map its entries. From this node's replica by default; `{ "key": "visits", "consistency": "majority" }` (or `all`, or a number of replicas) reads across nodes, which shows whether the replicas agree.
 - **`DistributedData/Changes`** — a key's value each time it changes on this node, starting with the current one.
 
+Two incident questions get their own services:
+
+- **`Singletons/Where`** — the cluster singleton managers this node runs, and the node each singleton runs on right now: every member is asked (with `Identify`) whether its manager has the singleton, so the answer is what the cluster says, not a guess from member age. More than one node would be listed — the split brain the resolver is there to prevent.
+- **`Singletons/Events`** — a singleton starting or stopping on this node, as a handover brings it here or takes it away (needs `akka.actor.telemetry.enabled = on`).
+- **`SplitBrain/Strategy`** — the downing provider and, for the Split Brain Resolver, its active strategy, `stable-after` and the strategy's settings.
+- **`SplitBrain/Events`** — members becoming unreachable and reachable again, being downed and removed, and the resolver's decisions as it logs them: which side it keeps, whom it downs, why. The log lines need the log level that carries them (`akka.loglevel = INFO` or lower).
+
 On an actor system that does not run the cluster provider, these methods answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
 
 ## Standalone: attach the bowire CLI to a running cluster

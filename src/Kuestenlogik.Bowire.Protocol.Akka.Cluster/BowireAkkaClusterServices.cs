@@ -25,11 +25,14 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         yield return ShardingMethods.Service(package);
         yield return PubSubMethods.Service(package);
         yield return DistributedDataMethods.Service(package);
+        yield return SingletonMethods.Service(package);
+        yield return SplitBrainMethods.Service(package);
     }
 
     /// <inheritdoc />
     public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service) || PubSubMethods.IsPubSub(service)
-        || DistributedDataMethods.IsDistributedData(service);
+        || DistributedDataMethods.IsDistributedData(service)
+        || SingletonMethods.IsSingletons(service) || SplitBrainMethods.IsSplitBrain(service);
 
     /// <inheritdoc />
     public Task<InvokeResult> InvokeAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
@@ -41,6 +44,16 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
                 return ShardingMethods.RegionsAsync(system, jsonMessages, ct);
             if (string.Equals(method, ShardingMethods.TellMethodName, StringComparison.Ordinal))
                 return Task.FromResult(ShardingMethods.Tell(system, jsonMessages));
+        }
+        else if (SingletonMethods.IsSingletons(service))
+        {
+            if (string.Equals(method, SingletonMethods.WhereMethodName, StringComparison.Ordinal))
+                return SingletonMethods.WhereAsync(system, ct);
+        }
+        else if (SplitBrainMethods.IsSplitBrain(service))
+        {
+            if (string.Equals(method, SplitBrainMethods.StrategyMethodName, StringComparison.Ordinal))
+                return Task.FromResult(SplitBrainMethods.Strategy(system));
         }
         else if (DistributedDataMethods.IsDistributedData(service))
         {
@@ -69,6 +82,10 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         ArgumentNullException.ThrowIfNull(system);
         if (ClusterMethods.IsCluster(service) && string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal))
             return ClusterMethods.EventsAsync(system, jsonMessages, ct);
+        if (SingletonMethods.IsSingletons(service) && string.Equals(method, SingletonMethods.EventsMethodName, StringComparison.Ordinal))
+            return SingletonMethods.EventsAsync(system, ct);
+        if (SplitBrainMethods.IsSplitBrain(service) && string.Equals(method, SplitBrainMethods.EventsMethodName, StringComparison.Ordinal))
+            return SplitBrainMethods.EventsAsync(system, ct);
         if (DistributedDataMethods.IsDistributedData(service) && string.Equals(method, DistributedDataMethods.ChangesMethodName, StringComparison.Ordinal))
             return DistributedDataMethods.ChangesAsync(system, jsonMessages, ct);
         if (ShardingMethods.IsSharding(service) && string.Equals(method, ShardingEvents.MethodName, StringComparison.Ordinal))
