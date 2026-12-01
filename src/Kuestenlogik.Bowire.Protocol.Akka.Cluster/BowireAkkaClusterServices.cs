@@ -24,10 +24,12 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         yield return ClusterMethods.Service(package);
         yield return ShardingMethods.Service(package);
         yield return PubSubMethods.Service(package);
+        yield return DistributedDataMethods.Service(package);
     }
 
     /// <inheritdoc />
-    public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service) || PubSubMethods.IsPubSub(service);
+    public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service) || PubSubMethods.IsPubSub(service)
+        || DistributedDataMethods.IsDistributedData(service);
 
     /// <inheritdoc />
     public Task<InvokeResult> InvokeAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
@@ -39,6 +41,13 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
                 return ShardingMethods.RegionsAsync(system, jsonMessages, ct);
             if (string.Equals(method, ShardingMethods.TellMethodName, StringComparison.Ordinal))
                 return Task.FromResult(ShardingMethods.Tell(system, jsonMessages));
+        }
+        else if (DistributedDataMethods.IsDistributedData(service))
+        {
+            if (string.Equals(method, DistributedDataMethods.KeysMethodName, StringComparison.Ordinal))
+                return DistributedDataMethods.KeysAsync(system, ct);
+            if (string.Equals(method, DistributedDataMethods.GetMethodName, StringComparison.Ordinal))
+                return DistributedDataMethods.GetAsync(system, jsonMessages, ct);
         }
         else if (PubSubMethods.IsPubSub(service))
         {
@@ -60,6 +69,8 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         ArgumentNullException.ThrowIfNull(system);
         if (ClusterMethods.IsCluster(service) && string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal))
             return ClusterMethods.EventsAsync(system, jsonMessages, ct);
+        if (DistributedDataMethods.IsDistributedData(service) && string.Equals(method, DistributedDataMethods.ChangesMethodName, StringComparison.Ordinal))
+            return DistributedDataMethods.ChangesAsync(system, jsonMessages, ct);
         if (ShardingMethods.IsSharding(service) && string.Equals(method, ShardingEvents.MethodName, StringComparison.Ordinal))
             return ShardingEvents.StreamAsync(system, jsonMessages, ct);
         if (PubSubMethods.IsPubSub(service) && string.Equals(method, PubSubMethods.SubscribeMethodName, StringComparison.Ordinal))

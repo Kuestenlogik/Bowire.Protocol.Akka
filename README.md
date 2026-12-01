@@ -331,6 +331,12 @@ And a `PubSub` service for Distributed PubSub, the cluster's message bus:
 - **`PubSub/Subscribe`** — follow a topic from the workbench: every message published to it from now on, with its type and its payload as JSON. `{ "topic": "harbor-news", "group": "bowire" }` subscribes in a group.
 - **`PubSub/Publish`** — publish a message to a topic, under the Tell policy: a topic is allowed by its mediator path, `/system/distributedPubSubMediator/<topic>`, beside the message type.
 
+And a read-only `DistributedData` service for the replicator's state, whose value differs per node until it converges:
+
+- **`DistributedData/Keys`** — the keys the replicator holds.
+- **`DistributedData/Get`** — a key's value with its CRDT type and a readable rendering: a counter its number (as text, it may exceed 2^53), a flag its state, a set its elements, a register its value with who wrote it when, a map its entries. From this node's replica by default; `{ "key": "visits", "consistency": "majority" }` (or `all`, or a number of replicas) reads across nodes, which shows whether the replicas agree.
+- **`DistributedData/Changes`** — a key's value each time it changes on this node, starting with the current one.
+
 On an actor system that does not run the cluster provider, these methods answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
 
 ## Standalone: attach the bowire CLI to a running cluster

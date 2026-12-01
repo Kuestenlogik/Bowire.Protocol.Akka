@@ -18,6 +18,7 @@
     <PackageVersion Include="Akka" Version="1.5.75" />
     <PackageVersion Include="Akka.Cluster" Version="1.5.75" />
     <PackageVersion Include="Akka.Cluster.Sharding" Version="1.5.75" />
+    <PackageVersion Include="Akka.DistributedData" Version="1.5.75" />
     <PackageVersion Include="Akka.Cluster.Tools" Version="1.5.75" />
 
     <!-- Test-only -->

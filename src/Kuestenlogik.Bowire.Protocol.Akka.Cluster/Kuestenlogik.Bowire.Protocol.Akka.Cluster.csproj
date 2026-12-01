@@ -17,6 +17,7 @@
     <PackageReference Include="Akka.Cluster" />
     <PackageReference Include="Akka.Cluster.Sharding" />
     <PackageReference Include="Akka.Cluster.Tools" />
+    <PackageReference Include="Akka.DistributedData" />
   </ItemGroup>
 
   <ItemGroup>
