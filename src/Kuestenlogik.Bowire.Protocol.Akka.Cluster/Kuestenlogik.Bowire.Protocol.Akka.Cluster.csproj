@@ -16,6 +16,7 @@
     <PackageReference Include="Kuestenlogik.Bowire" />
     <PackageReference Include="Akka.Cluster" />
     <PackageReference Include="Akka.Cluster.Sharding" />
+    <PackageReference Include="Akka.Cluster.Tools" />
   </ItemGroup>
 
   <ItemGroup>

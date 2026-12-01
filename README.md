@@ -313,6 +313,12 @@ The same package adds a `Sharding` service for the entity types this node runs s
 
   Every tell is logged like the others.
 
+And a `PubSub` service for Distributed PubSub, the cluster's message bus:
+
+- **`PubSub/Topics`** — the topics across the cluster, with how many subscribers each has.
+- **`PubSub/Subscribe`** — follow a topic from the workbench: every message published to it from now on, with its type and its payload as JSON. `{ "topic": "harbor-news", "group": "bowire" }` subscribes in a group.
+- **`PubSub/Publish`** — publish a message to a topic, under the Tell policy: a topic is allowed by its mediator path, `/system/distributedPubSubMediator/<topic>`, beside the message type.
+
 On an actor system that does not run the cluster provider, these methods answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
 
 ## Standalone: attach the bowire CLI to a running cluster

@@ -23,10 +23,11 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         // cluster at all?".
         yield return ClusterMethods.Service(package);
         yield return ShardingMethods.Service(package);
+        yield return PubSubMethods.Service(package);
     }
 
     /// <inheritdoc />
-    public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service);
+    public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service) || PubSubMethods.IsPubSub(service);
 
     /// <inheritdoc />
     public Task<InvokeResult> InvokeAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
@@ -39,6 +40,13 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
             if (string.Equals(method, ShardingMethods.TellMethodName, StringComparison.Ordinal))
                 return Task.FromResult(ShardingMethods.Tell(system, jsonMessages));
         }
+        else if (PubSubMethods.IsPubSub(service))
+        {
+            if (string.Equals(method, PubSubMethods.TopicsMethodName, StringComparison.Ordinal))
+                return PubSubMethods.TopicsAsync(system, ct);
+            if (string.Equals(method, PubSubMethods.PublishMethodName, StringComparison.Ordinal))
+                return Task.FromResult(PubSubMethods.Publish(system, jsonMessages));
+        }
         else if (string.Equals(method, ClusterMethods.MembersMethodName, StringComparison.Ordinal))
             return Task.FromResult(ClusterMethods.Members(system, jsonMessages));
         return Task.FromResult(new InvokeResult(
@@ -50,9 +58,11 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
     public IAsyncEnumerable<string> StreamAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(system);
-        return ClusterMethods.IsCluster(service) && string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal)
-            ? ClusterMethods.EventsAsync(system, jsonMessages, ct)
-            : AsyncEnumerable.Empty<string>();
+        if (ClusterMethods.IsCluster(service) && string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal))
+            return ClusterMethods.EventsAsync(system, jsonMessages, ct);
+        if (PubSubMethods.IsPubSub(service) && string.Equals(method, PubSubMethods.SubscribeMethodName, StringComparison.Ordinal))
+            return PubSubMethods.SubscribeAsync(system, jsonMessages, ct);
+        return AsyncEnumerable.Empty<string>();
     }
 }
 
