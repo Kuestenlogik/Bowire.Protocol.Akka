@@ -7,6 +7,8 @@ using Akka.Cluster;
 using Akka.Cluster.Tools.Client;
 using Akka.Configuration;
 
+using AkkaCluster = Akka.Cluster.Cluster;
+
 namespace Kuestenlogik.Bowire.Protocol.Akka.Remote.Tests;
 
 /// <summary>
@@ -23,12 +25,15 @@ public sealed class RemoteTapTests : IAsyncLifetime
         """;
 
     private readonly List<ActorSystem> _hosts = [];
+    private readonly List<string> _urls = [];
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
     public async ValueTask DisposeAsync()
     {
-        await BowireAkkaRemoteProtocol.ShutdownAllAsync();
+        // Only this class's connections: the other test classes run in
+        // parallel and use connections of their own.
+        await BowireAkkaRemoteProtocol.ShutdownAsync(_urls);
         foreach (var host in _hosts) await host.Terminate();
     }
 
@@ -44,11 +49,12 @@ public sealed class RemoteTapTests : IAsyncLifetime
             """).WithFallback(ClusterClientReceptionist.DefaultConfig());
         var system = ActorSystem.Create(name, config);
         _hosts.Add(system);
-        var cluster = Cluster.Get(system);
+        var cluster = AkkaCluster.Get(system);
         var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         cluster.RegisterOnMemberUp(() => up.TrySetResult());
         await cluster.JoinAsync(cluster.SelfAddress, TestContext.Current.CancellationToken);
         await up.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        _urls.Add(cluster.SelfAddress.ToString());
         return (system, cluster.SelfAddress.ToString());
     }
 
@@ -94,8 +100,9 @@ public sealed class RemoteTapTests : IAsyncLifetime
         system.EnableBowireRemoteTap();
         var plugin = new BowireAkkaRemoteProtocol();
         var services = await plugin.DiscoverAsync(url, false, TestContext.Current.CancellationToken);
-        var method = Assert.Single(Assert.Single(services).Methods);
-        Assert.Equal(BowireAkkaProtocol.MonitorMethodName, method.Name);
+        // #117: the host's whole listing; the message tap among it.
+        var method = services.Single(s => s.Name == BowireAkkaProtocol.TapServiceName).Methods
+            .Single(m => m.Name == BowireAkkaProtocol.MonitorMethodName);
         Assert.True(method.ServerStreaming);
     }
 

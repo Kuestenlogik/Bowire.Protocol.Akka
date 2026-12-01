@@ -22,7 +22,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Remote;
 /// <para>
 /// The server URL is a contact point of the cluster:
 /// <c>akka.tcp://Harbor@10.0.0.5:4053</c>. The host must run
-/// <see cref="BowireRemoteTap.EnableBowireRemoteTap"/>; without it discovery
+/// <see cref="BowireRemoteTap.EnableBowireRemoteTap(ActorSystem)"/>; without it discovery
 /// says so instead of showing an empty tab.
 /// </para>
 /// <para>
@@ -76,42 +76,34 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
                 $"this CLI at {connection.System.Name} (see ?clientHost=).");
         }
 
-        var monitor = new BowireMethodInfo(
-            Name: BowireAkkaProtocol.MonitorMethodName,
-            FullName: $"{BowireAkkaProtocol.TapServiceName}/{BowireAkkaProtocol.MonitorMethodName}",
-            ClientStreaming: false,
-            ServerStreaming: true,
-            InputType: new BowireMessageInfo("MonitorRequest", $"{BowireAkkaProtocol.TapServiceName}.MonitorRequest",
-            [
-                new BowireFieldInfo("paths", 1, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
-                { Description = "Only messages to actors matching one of these; * for any characters (e.g. /user/dock-*)." },
-                new BowireFieldInfo("messageTypes", 2, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
-                { Description = "Only messages of a type matching one of these; full or simple type name, * for any characters." },
-                new BowireFieldInfo("includeDeadLetters", 3, "bool", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
-                { Description = "Whether dead letters come through (default true)." },
-                new BowireFieldInfo("payloadFormat", 4, "enum", "optional", IsMap: false, IsRepeated: false, MessageType: null,
-                    EnumValues: [.. Enum.GetValues<PayloadFormat>().Select(f => new BowireEnumValue(BowireAkkaProtocol.PayloadFormatName(f), (int)f))])
-                { Description = "Also send each message as a JSON object, rendered on the host: none, auto, properties, fields, akka." },
-            ]),
-            OutputType: new BowireMessageInfo("TappedMessage", $"{BowireAkkaProtocol.TapServiceName}.TappedMessage", []),
-            MethodType: "ServerStreaming")
-        {
-            Summary = $"Every tapped message in {contact.SystemName}, relayed over ClusterClient.",
-        };
-
-        return [new BowireServiceInfo(Name: BowireAkkaProtocol.TapServiceName, Package: Id, Methods: [monitor])];
+        // #117 — the host's plugin lists its services, as an embedded
+        // workbench would see them: tree, lifecycle, log, mailboxes,
+        // throughput, and what other packages add (the cluster views).
+        var discovered = await connection.Client.Ask<RemoteDiscovered>(
+            new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteDiscover()), InvokeTimeout, ct).ConfigureAwait(false);
+        var services = JsonSerializer.Deserialize<List<BowireServiceInfo>>(discovered.ServicesJson) ?? [];
+        return [.. services.Select(s => s with { Package = Id })];
     }
 
     /// <inheritdoc />
-    public Task<InvokeResult> InvokeAsync(
+    /// <summary>How long a relayed call may take, the round trip included.</summary>
+    private static readonly TimeSpan InvokeTimeout = TimeSpan.FromSeconds(30);
+
+    /// <inheritdoc />
+    public async Task<InvokeResult> InvokeAsync(
         string serverUrl, string service, string method,
         List<string> jsonMessages, bool showInternalServices,
-        Dictionary<string, string>? metadata = null, CancellationToken ct = default) =>
-        Task.FromResult(new InvokeResult(
-            Response: """{ "info": "The remote tap is server-streaming only — stream MonitorMessages." }""",
-            DurationMs: 0,
-            Status: "stream-only",
-            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)));
+        Dictionary<string, string>? metadata = null, CancellationToken ct = default)
+    {
+        if (Contact.TryParse(serverUrl) is not { } contact)
+            return new InvokeResult(null, 0, "InvalidArgument", new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = "Not a contact point: " + serverUrl });
+        // #117 — run in the host by its plugin; only the result crosses.
+        var answer = await Connect(contact).Client.Ask<RemoteInvoked>(
+            new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteInvoke(service, method, jsonMessages ?? [])),
+            InvokeTimeout, ct).ConfigureAwait(false);
+        return new InvokeResult(answer.Response, answer.DurationMs, answer.Status,
+            new Dictionary<string, string>(answer.Metadata, StringComparer.Ordinal));
+    }
 
     /// <inheritdoc />
     public async IAsyncEnumerable<string> InvokeStreamAsync(
@@ -122,6 +114,16 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
     {
         if (Contact.TryParse(serverUrl) is not { } contact) yield break;
         var connection = Connect(contact);
+
+        // #117 — every stream but the message tap through the relay's
+        // generic stream; the tap keeps its own, filtered in the host.
+        if (!string.Equals(service, BowireAkkaProtocol.TapServiceName, StringComparison.Ordinal)
+            || !string.Equals(method, BowireAkkaProtocol.MonitorMethodName, StringComparison.Ordinal))
+        {
+            await foreach (var frame in RelayedStreamAsync(connection, service, method, jsonMessages ?? [], ct).ConfigureAwait(false))
+                yield return frame;
+            yield break;
+        }
 
         var filter = BowireAkkaProtocol.ReadMonitorRequest(jsonMessages);
         var subscribe = new RemoteTapSubscribe(
@@ -149,6 +151,35 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
                 yield return JsonSerializer.Serialize(new TappedMessage(
                     m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp, m.IsDeadLetter, Parse(m.PayloadJson)));
             }
+        }
+        finally
+        {
+            await renew.CancelAsync().ConfigureAwait(false);
+            connection.Client.Tell(new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteTapUnsubscribe(subscribe.SubscriptionId)));
+            connection.System.Stop(receiver);
+        }
+    }
+
+    /// <inheritdoc />
+    private static async IAsyncEnumerable<string> RelayedStreamAsync(
+        Connection connection, string service, string method, List<string> jsonMessages, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var subscribe = new RemoteStreamSubscribe(Guid.NewGuid().ToString("N"), service, method, jsonMessages);
+        var inbox = Channel.CreateBounded<string>(new BoundedChannelOptions(1024)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+        });
+        var receiver = connection.System.ActorOf(Props.Create(() => new StreamReceiver(inbox.Writer)));
+        var send = new ClusterClient.Send(BowireRemoteTap.RelayPath, subscribe);
+        connection.Client.Tell(send, receiver);
+
+        using var renew = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _ = RenewAsync(connection.Client, send, receiver, renew.Token);
+        try
+        {
+            await foreach (var frame in inbox.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                yield return frame;
         }
         finally
         {
@@ -195,6 +226,25 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         Connections.GetOrAdd(contact.Key, _ => new Lazy<Connection>(() => Connection.Open(contact))).Value;
 
     /// <summary>Close every client actor system — for tests and orderly shutdown.</summary>
+    /// <summary>
+    /// Close the CLI's connection to the contact points of <paramref name="serverUrls"/>
+    /// only: a caller that ends its own connections leaves the others' alone,
+    /// which <see cref="ShutdownAllAsync"/> does not.
+    /// </summary>
+    internal static async Task ShutdownAsync(IEnumerable<string> serverUrls)
+    {
+        foreach (var url in serverUrls)
+        {
+            var contact = Contact.TryParse(url);
+            if (contact is null) continue;
+            foreach (var key in Connections.Keys.Where(k => k.StartsWith(contact.Address + "|", StringComparison.Ordinal)).ToList())
+            {
+                if (Connections.TryRemove(key, out var lazy) && lazy.IsValueCreated)
+                    await lazy.Value.System.Terminate().ConfigureAwait(false);
+            }
+        }
+    }
+
     internal static async Task ShutdownAllAsync()
     {
         foreach (var lazy in Connections.Values.Where(l => l.IsValueCreated))
@@ -269,6 +319,22 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
             _writer = writer;
             Receive<RemoteTapped>(m => _writer.TryWrite(m));
             Receive<RemoteTapAlive>(_ => { /* the relay is there; nothing to show */ });
+        }
+
+        protected override void PostStop() => _writer.TryComplete();
+    }
+
+    // A relayed stream's frames; its end completes the stream.
+    private sealed class StreamReceiver : ReceiveActor
+    {
+        private readonly ChannelWriter<string> _writer;
+
+        public StreamReceiver(ChannelWriter<string> writer)
+        {
+            _writer = writer;
+            Receive<RemoteStreamFrame>(f => _writer.TryWrite(f.Frame));
+            Receive<RemoteStreamEnded>(_ => _writer.TryComplete());
+            Receive<RemoteTapAlive>(_ => { /* the relay is there */ });
         }
 
         protected override void PostStop() => _writer.TryComplete();

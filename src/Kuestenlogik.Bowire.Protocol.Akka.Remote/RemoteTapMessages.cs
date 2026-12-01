@@ -44,3 +44,26 @@ public sealed record RemoteTapped(
     DateTime Timestamp,
     bool IsDeadLetter,
     string? PayloadJson);
+
+// ---- #117: every method of the host's plugin over the relay ----
+
+/// <summary>Ask the relay which services the host offers, as its embedded plugin lists them.</summary>
+public sealed record RemoteDiscover;
+
+/// <summary>The host's services, as the JSON of a <c>BowireServiceInfo</c> list.</summary>
+public sealed record RemoteDiscovered(string ServicesJson);
+
+/// <summary>A unary call of one of the host's methods, run in the host.</summary>
+public sealed record RemoteInvoke(string Service, string Method, IReadOnlyList<string> Messages);
+
+/// <summary>What a unary call came to, from the host.</summary>
+public sealed record RemoteInvoked(string Status, string? Response, long DurationMs, IReadOnlyDictionary<string, string> Metadata);
+
+/// <summary>Start a server stream of one of the host's methods, or renew it (the same id renews, as for the tap).</summary>
+public sealed record RemoteStreamSubscribe(string SubscriptionId, string Service, string Method, IReadOnlyList<string> Messages);
+
+/// <summary>One frame of a relayed stream, as the host's plugin produced it.</summary>
+public sealed record RemoteStreamFrame(string SubscriptionId, string Frame);
+
+/// <summary>The host's stream ended.</summary>
+public sealed record RemoteStreamEnded(string SubscriptionId);

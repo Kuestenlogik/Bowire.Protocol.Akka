@@ -1,10 +1,12 @@
 // Copyright 2026 Küstenlogik
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using System.Threading.Channels;
 using Akka.Actor;
 using Akka.Cluster.Tools.Client;
 using Akka.Event;
+using Kuestenlogik.Bowire.Models;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka.Remote;
 
@@ -14,7 +16,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Remote;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Off unless the host calls <see cref="EnableBowireRemoteTap"/>. It is
+/// Off unless the host calls <see cref="EnableBowireRemoteTap(ActorSystem)"/>. It is
 /// read-only — it relays taps, it never delivers a message into the system —
 /// but what it relays is message content, over Akka remoting, which is not
 /// authenticated unless the host configures TLS. Enable it where the network
@@ -64,7 +66,22 @@ public static class BowireRemoteTap
     /// The actor system has to run Akka.Cluster. Calling it twice returns the
     /// relay that is already there.
     /// </summary>
-    public static IActorRef EnableBowireRemoteTap(this ActorSystem system)
+    public static IActorRef EnableBowireRemoteTap(this ActorSystem system) => Enable(system, services: null);
+
+    /// <summary>
+    /// #117 — the relay with the host's services: what other packages add to
+    /// the akka protocol (the cluster views) reaches the CLI too. Sending
+    /// (Tell, Ask, Publish) stays off unless
+    /// <c>bowire.akka.remote-tap.allow-tell = on</c>; then the host's Tell
+    /// policy decides, and the host logs every tell.
+    /// </summary>
+    public static IActorRef EnableBowireRemoteTap(this ActorSystem system, IServiceProvider services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return Enable(system, services);
+    }
+
+    private static IActorRef Enable(ActorSystem system, IServiceProvider? services)
     {
         ArgumentNullException.ThrowIfNull(system);
         if (system is not ExtendedActorSystem ext)
@@ -73,7 +90,7 @@ public static class BowireRemoteTap
         lock (Relays)
         {
             if (Relays.TryGetValue(system, out var existing)) return existing;
-            var relay = system.ActorOf(Props.Create(() => new RelayActor(ext)), RelayName);
+            var relay = system.ActorOf(Props.Create(() => new RelayActor(ext, services)), RelayName);
             ClusterClientReceptionist.Get(system).RegisterService(relay);
             Relays.Add(system, relay);
             system.Log.Warning(
@@ -91,10 +108,54 @@ public static class BowireRemoteTap
         private readonly TimeSpan _lease;
         private readonly TimeSpan _heartbeat;
 
-        public RelayActor(ExtendedActorSystem system)
+        private readonly Dictionary<string, IActorRef> _streams = new(StringComparer.Ordinal);
+
+        public RelayActor(ExtendedActorSystem system, IServiceProvider? services)
         {
             _lease = Setting(system, "lease", Lease);
             _heartbeat = Setting(system, "heartbeat", KeepAliveInterval);
+
+            // #117 — the host's own plugin answers every relayed call, so the
+            // CLI sees what an embedded workbench sees, computed here.
+            var plugin = new BowireAkkaProtocol();
+            plugin.Initialize(new RelayServices(system, services));
+            var allowTell = system.Settings.Config.GetBoolean("bowire.akka.remote-tap.allow-tell", false);
+
+            Receive<RemoteDiscover>(_ =>
+            {
+                var sender = Sender;
+                plugin.DiscoverAsync("", false).ContinueWith(t => t.IsCompletedSuccessfully
+                    ? (object)new RemoteDiscovered(JsonSerializer.Serialize(allowTell ? t.Result : WithoutSending(t.Result)))
+                    : new Status.Failure(t.Exception?.GetBaseException() ?? new InvalidOperationException("discovery failed")),
+                    TaskScheduler.Default).PipeTo(sender);
+            });
+            Receive<RemoteInvoke>(i =>
+            {
+                var sender = Sender;
+                if (!allowTell && Sends(i.Service, i.Method))
+                {
+                    sender.Tell(new RemoteInvoked("PermissionDenied",
+                        """{ "reason": "Sending over the remote tap is off: set bowire.akka.remote-tap.allow-tell = on in the host." }""",
+                        0, new Dictionary<string, string>(StringComparer.Ordinal)));
+                    return;
+                }
+                plugin.InvokeAsync("", i.Service, i.Method, [.. i.Messages], false).ContinueWith(t => t.IsCompletedSuccessfully
+                    ? new RemoteInvoked(t.Result.Status, t.Result.Response, t.Result.DurationMs, t.Result.Metadata)
+                    : new RemoteInvoked("Error", JsonSerializer.Serialize(new { reason = t.Exception?.GetBaseException().Message }), 0,
+                        new Dictionary<string, string>(StringComparer.Ordinal)),
+                    TaskScheduler.Default).PipeTo(sender);
+            });
+            Receive<RemoteStreamSubscribe>(s =>
+            {
+                if (_streams.TryGetValue(s.SubscriptionId, out var existing))
+                {
+                    existing.Forward(s);
+                    return;
+                }
+                var child = Context.ActorOf(Props.Create(() => new StreamActor(plugin, s, Sender, _lease, _heartbeat)));
+                Context.Watch(child);
+                _streams[s.SubscriptionId] = child;
+            });
             Receive<RemoteTapPing>(_ => Sender.Tell(new RemoteTapPong(system.Name)));
             Receive<RemoteTapSubscribe>(s =>
             {
@@ -110,11 +171,14 @@ public static class BowireRemoteTap
             Receive<RemoteTapUnsubscribe>(u =>
             {
                 if (_subscriptions.Remove(u.SubscriptionId, out var child)) Context.Stop(child);
+                if (_streams.Remove(u.SubscriptionId, out var stream)) Context.Stop(stream);
             });
             Receive<Terminated>(t =>
             {
                 foreach (var (id, child) in _subscriptions.Where(kv => kv.Value.Equals(t.ActorRef)).ToList())
                     _subscriptions.Remove(id);
+                foreach (var (id, child) in _streams.Where(kv => kv.Value.Equals(t.ActorRef)).ToList())
+                    _streams.Remove(id);
             });
         }
     }
@@ -204,6 +268,114 @@ public static class BowireRemoteTap
             _pump.Dispose();
             if (_token is not null) _extension.Unsubscribe(_token);
             _token = null;
+        }
+    }
+#pragma warning restore CA1001
+
+    // Sending into the cluster: the typed Tell forms, Tell and Ask, and
+    // whatever another package names so (Sharding/Tell, PubSub/Publish).
+    internal static bool Sends(string service, string method) =>
+        string.Equals(service, BowireAkkaProtocol.TellServiceName, StringComparison.Ordinal)
+        || method is BowireAkkaProtocol.TellMethodName or BowireAkkaProtocol.AskMethodName or "Tell" or "Publish";
+
+    // What the CLI is offered while sending is off: everything but that.
+    internal static List<BowireServiceInfo> WithoutSending(List<BowireServiceInfo> services) =>
+    [
+        .. services
+            .Where(s => !string.Equals(s.Name, BowireAkkaProtocol.TellServiceName, StringComparison.Ordinal))
+            .Select(s => s with { Methods = [.. s.Methods.Where(m => !Sends(s.Name, m.Name))] })
+            .Where(s => s.Methods.Count > 0),
+    ];
+
+    /// <summary>The host's services for the relay's plugin, with the actor system it runs in.</summary>
+    private sealed class RelayServices(ActorSystem system, IServiceProvider? host) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(ActorSystem) ? system : host?.GetService(serviceType);
+    }
+
+    /// <summary>
+    /// One relayed stream: the host's plugin produces the frames, the CLI
+    /// renews within the lease, the relay keeps quiet streams alive with a
+    /// heartbeat, as for the tap.
+    /// </summary>
+#pragma warning disable CA1001 // PostStop cancels and disposes the pump.
+    internal sealed class StreamActor : ReceiveActor, IWithTimers
+    {
+        private sealed record Frame(string Text);
+        private sealed record Ended;
+        private sealed record Tick;
+
+        private readonly string _id;
+        private IActorRef _client;
+        private DateTime _lastRenewal = DateTime.UtcNow;
+        private DateTime _lastSent = DateTime.UtcNow;
+        private readonly CancellationTokenSource _pump = new();
+        private readonly TimeSpan _lease;
+        private readonly TimeSpan _heartbeat;
+
+        public ITimerScheduler Timers { get; set; } = null!;
+
+        public StreamActor(BowireAkkaProtocol plugin, RemoteStreamSubscribe request, IActorRef client, TimeSpan lease, TimeSpan heartbeat)
+        {
+            _id = request.SubscriptionId;
+            _client = client;
+            _lease = lease;
+            _heartbeat = heartbeat;
+            var self = Self;
+            var token = _pump.Token;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var frame in plugin.InvokeStreamAsync("", request.Service, request.Method, [.. request.Messages], false, null, token).ConfigureAwait(false))
+                        self.Tell(new Frame(frame));
+                }
+                catch (OperationCanceledException) { /* stopped */ }
+                self.Tell(new Ended());
+            });
+
+            Receive<Frame>(f =>
+            {
+                _client.Tell(new RemoteStreamFrame(_id, f.Text));
+                _lastSent = DateTime.UtcNow;
+            });
+            Receive<Ended>(_ =>
+            {
+                _client.Tell(new RemoteStreamEnded(_id));
+                Context.Stop(Self);
+            });
+            Receive<RemoteStreamSubscribe>(_ =>
+            {
+                _client = Sender;
+                _lastRenewal = DateTime.UtcNow;
+            });
+            Receive<Tick>(_ =>
+            {
+                if (DateTime.UtcNow - _lastRenewal > _lease)
+                {
+                    Context.Stop(Self);
+                    return;
+                }
+                if (DateTime.UtcNow - _lastSent >= _heartbeat)
+                {
+                    _client.Tell(new RemoteTapAlive(_id));
+                    _lastSent = DateTime.UtcNow;
+                }
+            });
+        }
+
+        protected override void PreStart()
+        {
+            _client.Tell(new RemoteTapAlive(_id));
+            var tick = TimeSpan.FromTicks(Math.Clamp(Math.Min(_lease.Ticks, _heartbeat.Ticks) / 4, TimeSpan.FromMilliseconds(100).Ticks, TimeSpan.FromSeconds(1).Ticks));
+            Timers.StartPeriodicTimer("tick", new Tick(), tick);
+        }
+
+        protected override void PostStop()
+        {
+            _pump.Cancel();
+            _pump.Dispose();
         }
     }
 #pragma warning restore CA1001

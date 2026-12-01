@@ -17,5 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka.Remote\Kuestenlogik.Bowire.Protocol.Akka.Remote.csproj" />
+    <!-- #117: a host with the cluster views, reached over the relay. -->
+    <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka.Cluster\Kuestenlogik.Bowire.Protocol.Akka.Cluster.csproj" />
   </ItemGroup>
 </Project>
