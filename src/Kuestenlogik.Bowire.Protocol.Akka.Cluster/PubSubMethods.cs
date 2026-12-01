@@ -174,7 +174,7 @@ internal static class PubSubMethods
             topic = Text(root, "topic");
             messageType = Text(root, "messageType");
             message = root.TryGetProperty("message", out var m)
-                ? (m.ValueKind == JsonValueKind.String ? JsonDocument.Parse(m.GetString()!).RootElement.Clone() : m.Clone())
+                ? (m.ValueKind == JsonValueKind.String ? JsonElement.Parse(m.GetString()!) : m.Clone())
                 : default;
         }
         catch (JsonException ex)
