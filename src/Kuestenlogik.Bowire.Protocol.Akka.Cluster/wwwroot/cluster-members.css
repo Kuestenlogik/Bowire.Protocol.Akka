@@ -1,0 +1,83 @@
+/* Copyright 2026 Küstenlogik
+   SPDX-License-Identifier: Apache-2.0
+   The cluster's members (#127). Colours come from the workbench's theme
+   variables, so light and dark follow it without a rule of their own. */
+
+.akka-members {
+    font-size: 13px;
+    color: var(--bowire-text, #1a1a2a);
+    padding: 8px 12px;
+    overflow: auto;
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.akka-members-summary {
+    color: var(--bowire-text-secondary, #6a6a82);
+    padding: 0 0 8px;
+}
+
+.akka-members-summary:empty { display: none; }
+
+.akka-members-table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.akka-members-table th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--bowire-text-secondary, #6a6a82);
+    border-bottom: 1px solid var(--bowire-border, #d0d0dc);
+    padding: 4px 8px;
+}
+
+.akka-members-table td {
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--bowire-border-subtle, rgba(0, 0, 0, 0.06));
+    vertical-align: top;
+}
+
+/* The address stays on one line; badges and roles wrap, so the table
+   fits the pane instead of running out to the right. */
+.akka-members-address {
+    font-family: var(--bowire-font-mono, ui-monospace, monospace);
+    font-size: 12px;
+    white-space: nowrap;
+    margin-right: 4px;
+}
+
+.akka-members-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    background: var(--bowire-text-secondary, #6a6a82);
+}
+
+.akka-members-dot.is-up { background: var(--bowire-success, #12805c); }
+.akka-members-dot.is-joining,
+.akka-members-dot.is-weakly-up { background: var(--bowire-accent-text, #5b4dd6); }
+.akka-members-dot.is-leaving,
+.akka-members-dot.is-exiting { background: var(--bowire-warning, #b7791f); }
+.akka-members-dot.is-down,
+.akka-members-dot.is-removed { background: var(--bowire-error, #c53030); }
+
+.akka-members-row.is-unreachable td { background: var(--bowire-error-bg, rgba(248, 113, 113, 0.12)); }
+
+.akka-members-badge {
+    display: inline-block;
+    white-space: nowrap;
+    border-radius: 8px;
+    padding: 0 6px;
+    margin: 1px 4px 1px 0;
+    font-size: 11px;
+    line-height: 16px;
+    background: var(--bowire-surface, rgba(0, 0, 0, 0.06));
+    color: var(--bowire-text-secondary, #6a6a82);
+}
+
+.akka-members-leader { background: var(--bowire-accent-subtle, rgba(139, 125, 255, 0.14)); color: var(--bowire-accent-text, #5b4dd6); }
+.akka-members-self { background: var(--bowire-success-bg, rgba(52, 211, 153, 0.12)); color: var(--bowire-success, #12805c); }
+.akka-members-unreachable { background: var(--bowire-error-bg, rgba(248, 113, 113, 0.12)); color: var(--bowire-error, #c53030); }

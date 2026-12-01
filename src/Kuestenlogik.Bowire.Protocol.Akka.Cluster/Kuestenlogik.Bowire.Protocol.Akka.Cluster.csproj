@@ -21,6 +21,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The members view (#127), served by the Bowire host. -->
+    <EmbeddedResource Include="wwwroot\cluster-members.js" LogicalName="Kuestenlogik.Bowire.Protocol.Akka.Cluster.wwwroot.cluster-members.js" />
+    <EmbeddedResource Include="wwwroot\cluster-members.css" LogicalName="Kuestenlogik.Bowire.Protocol.Akka.Cluster.wwwroot.cluster-members.css" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Cluster.Tests" />
   </ItemGroup>
 

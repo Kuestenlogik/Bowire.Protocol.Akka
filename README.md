@@ -299,6 +299,8 @@ builder.Services.AddBowireAkkaCluster();
 - **`Cluster/Members`** — every member as this node sees it: address, roles, status (`joining`, `up`, `weakly-up`, `leaving`, `exiting`, `down`, `removed`), whether this node can reach it, and its app version; the leader and the leader of each role. `{ "roles": ["office"] }` narrows it to members with one of the roles.
 - **`Cluster/Events`** — members joining, coming up, leaving, exiting, being downed and removed, becoming unreachable and reachable again, and leader and role leader changes, as they happen. It starts with the current members as events; `{ "initialState": false }` follows changes only.
 
+In the workbench, a `Cluster/Members` answer comes with the **Cluster members** view (#127): a row per node with its status, roles and app version, the node answering, the leader and the role leaders marked, unreachable nodes highlighted. It follows `Cluster/Events` and reads the members again on every change, so it shows the cluster's own state as it moves. The view needs Bowire 2.12; 2.11 mounts views only for coordinates.
+
 The same package adds a `Sharding` service for the entity types this node runs sharding for:
 
 - **`Sharding/Regions`** — which node holds which shard of each type, how many entities each shard has, the shards a region failed to start, and whether entities are remembered (`akka.cluster.sharding.remember-entities`). `{ "entityIds": true }` also lists the entity ids of this node's shards; `typeNames` narrows it to some types.
