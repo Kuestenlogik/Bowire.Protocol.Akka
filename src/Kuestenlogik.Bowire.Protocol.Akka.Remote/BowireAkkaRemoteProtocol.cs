@@ -26,6 +26,12 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Remote;
 /// says so instead of showing an empty tab.
 /// </para>
 /// <para>
+/// An Akka.Management endpoint works as well (<c>http://10.0.0.5:8558</c>,
+/// #131): the CLI reads the receptionist from it and connects there, and
+/// adds <c>Cluster/SeedNodes</c> from the bootstrap. Without the relay in the
+/// host that method is all discovery offers.
+/// </para>
+/// <para>
 /// The CLI runs a small actor system of its own for remoting. The relay
 /// sends back to it, so its address must be reachable from the cluster:
 /// <c>?clientHost=</c> in the URL sets the host name it binds and
@@ -60,7 +66,47 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
     public async Task<List<BowireServiceInfo>> DiscoverAsync(
         string serverUrl, bool showInternalServices, CancellationToken ct = default)
     {
+        if (AkkaManagementSource.TryParse(serverUrl) is { } management)
+            return await DiscoverThroughManagementAsync(management, ct).ConfigureAwait(false);
         if (Contact.TryParse(serverUrl) is not { } contact) return [];
+        return await DiscoverRelayAsync(contact, ct).ConfigureAwait(false);
+    }
+
+    // #131 — the relay found through Akka.Management, plus the bootstrap's
+    // seed nodes; a host without the relay still offers those. Every http
+    // URL the workbench opens reaches this plugin too: one that is not an
+    // Akka.Management endpoint is not ours, and gets an empty list like a
+    // URL of another scheme.
+    private async Task<List<BowireServiceInfo>> DiscoverThroughManagementAsync(
+        AkkaManagementSource management, CancellationToken ct)
+    {
+        List<BowireServiceInfo> services = [];
+        try
+        {
+            if (Contact.TryParse(await management.ContactUrlAsync(ct).ConfigureAwait(false)) is { } contact)
+                services = await DiscoverRelayAsync(contact, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (NotThere(ex, ct))
+        {
+            // No receptionist route, or no relay behind it.
+        }
+        try
+        {
+            await management.SeedNodesAsync(ct).ConfigureAwait(false);
+            return AkkaManagementSource.WithSeedNodes(services, Id);
+        }
+        catch (Exception ex) when (NotThere(ex, ct))
+        {
+            return services;
+        }
+    }
+
+    private static bool NotThere(Exception ex, CancellationToken ct) =>
+        ex is InvalidOperationException or HttpRequestException or JsonException or KeyNotFoundException
+        || (ex is TaskCanceledException && !ct.IsCancellationRequested);
+
+    private async Task<List<BowireServiceInfo>> DiscoverRelayAsync(Contact contact, CancellationToken ct)
+    {
         var connection = Connect(contact);
         try
         {
@@ -108,7 +154,6 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         };
     }
 
-    /// <inheritdoc />
     /// <summary>How long a relayed call may take, the round trip included.</summary>
     private static readonly TimeSpan InvokeTimeout = TimeSpan.FromSeconds(30);
 
@@ -118,7 +163,14 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         List<string> jsonMessages, bool showInternalServices,
         Dictionary<string, string>? metadata = null, CancellationToken ct = default)
     {
-        if (Contact.TryParse(serverUrl) is not { } contact)
+        if (AkkaManagementSource.TryParse(serverUrl) is { } management && AkkaManagementSource.IsSeedNodes(service, method))
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var seeds = await management.SeedNodesAsync(ct).ConfigureAwait(false);
+            return new InvokeResult(seeds, (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, "OK",
+                new Dictionary<string, string>(StringComparer.Ordinal));
+        }
+        if (await ResolveAsync(serverUrl, ct).ConfigureAwait(false) is not { } contact)
             return new InvokeResult(null, 0, "InvalidArgument", new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = "Not a contact point: " + serverUrl });
         // #117 — run in the host by its plugin; only the result crosses.
         var answer = await Connect(contact).Client.Ask<RemoteInvoked>(
@@ -135,7 +187,7 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         Dictionary<string, string>? metadata = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        if (Contact.TryParse(serverUrl) is not { } contact) yield break;
+        if (await ResolveAsync(serverUrl, ct).ConfigureAwait(false) is not { } contact) yield break;
         var connection = Connect(contact);
 
         // #117 — every stream but the message tap through the relay's
@@ -290,10 +342,16 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         }
     }
 
+    // A contact point from the server URL: an akka.tcp:// address as it is,
+    // an Akka.Management URL by the receptionist it names (#131).
+    private static async Task<Contact?> ResolveAsync(string serverUrl, CancellationToken ct) =>
+        AkkaManagementSource.TryParse(serverUrl) is { } management
+            ? Contact.TryParse(await management.ContactUrlAsync(ct).ConfigureAwait(false))
+            : Contact.TryParse(serverUrl);
+
     private static Connection Connect(Contact contact) =>
         Connections.GetOrAdd(contact.Key, _ => new Lazy<Connection>(() => Connection.Open(contact))).Value;
 
-    /// <summary>Close every client actor system — for tests and orderly shutdown.</summary>
     /// <summary>
     /// Close the CLI's connection to the contact points of <paramref name="serverUrls"/>
     /// only: a caller that ends its own connections leaves the others' alone,
@@ -313,6 +371,7 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
         }
     }
 
+    /// <summary>Close every client actor system — for tests and orderly shutdown.</summary>
     internal static async Task ShutdownAllAsync()
     {
         foreach (var lazy in Connections.Values.Where(l => l.IsValueCreated))

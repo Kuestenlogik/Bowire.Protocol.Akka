@@ -28,6 +28,9 @@
          the xunit-specific TestKit base class (Akka.TestKit.Xunit3
          doesn't exist; xunit2 base would conflict with xunit.v3). -->
     <PackageVersion Include="Akka.TestKit" Version="1.5.75" />
+    <!-- Tests only (#131): a host with Akka.Management started, for the
+         CLI to find the relay and the seed nodes through. -->
+    <PackageVersion Include="Akka.Management" Version="1.5.73" />
     <!-- Tests only: a protobuf message for the tap's payload rendering (#30); the plugin finds protobuf by reflection. -->
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
     <!-- Tests only: an MCP client, to call the plugin's tools through the adapter's endpoint as an agent does (#109). Same version Bowire's adapter builds on. -->
