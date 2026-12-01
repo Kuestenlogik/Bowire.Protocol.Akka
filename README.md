@@ -284,6 +284,23 @@ Without a Tell policy there are no Tell or Ask tools. `Tap/Tell` itself is a cha
 
 From Bowire 2.12 on, the streams are tools too: `Tap_MonitorMessages`, `Tap_Throughput`, `Lifecycle_Events` and `Log_Events`. A call returns a sample of the stream, never the stream itself: the messages that arrive until `_maxFrames` or `_durationMs`, or until the stream ends. The adapter's options cap both bounds (by default 200 frames and 30 s).
 
+## Who is in the cluster
+
+For a host that runs Akka.Cluster, the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Cluster`** adds a `Cluster` service (hosts without a cluster need not pull in Akka.Cluster):
+
+```bash
+dotnet add package Kuestenlogik.Bowire.Protocol.Akka.Cluster
+```
+
+```csharp
+builder.Services.AddBowireAkkaCluster();
+```
+
+- **`Cluster/Members`** — every member as this node sees it: address, roles, status (`joining`, `up`, `weakly-up`, `leaving`, `exiting`, `down`, `removed`), whether this node can reach it, and its app version; the leader and the leader of each role. `{ "roles": ["office"] }` narrows it to members with one of the roles.
+- **`Cluster/Events`** — members joining, coming up, leaving, exiting, being downed and removed, becoming unreachable and reachable again, and leader and role leader changes, as they happen. It starts with the current members as events; `{ "initialState": false }` follows changes only.
+
+On an actor system that does not run the cluster provider, both answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
+
 ## Standalone: attach the bowire CLI to a running cluster
 
 Everything above runs embedded — the workbench inside the host. To watch a cluster from the standalone `bowire` CLI instead, add the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Remote`** (it brings Akka.Cluster.Tools; embedded-only users don't need it).

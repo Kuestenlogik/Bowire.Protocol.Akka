@@ -1,0 +1,244 @@
+// Copyright 2026 Küstenlogik
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Threading.Channels;
+using Akka.Actor;
+using Akka.Cluster;
+using Kuestenlogik.Bowire.Models;
+
+namespace Kuestenlogik.Bowire.Protocol.Akka.Cluster;
+
+/// <summary>
+/// The <c>Cluster</c> service (#111): <c>Members</c>, who is in the cluster
+/// as the observing node sees it — address, roles, status, reachability, the
+/// leader and the role leaders — and <c>Events</c>, membership and
+/// reachability changes as they happen.
+/// </summary>
+internal static class ClusterMethods
+{
+    internal const string ServiceName = "Cluster";
+    internal const string MembersMethodName = "Members";
+    internal const string EventsMethodName = "Events";
+
+    internal const string UnavailableReason =
+        "The actor system does not run Akka.Cluster: set akka.actor.provider = cluster in the host's configuration.";
+
+    internal static BowireServiceInfo Service(string package) => new(
+        Name: ServiceName,
+        Package: package,
+        Methods:
+        [
+            new BowireMethodInfo(
+                Name: MembersMethodName,
+                FullName: $"{ServiceName}/{MembersMethodName}",
+                ClientStreaming: false,
+                ServerStreaming: false,
+                InputType: new BowireMessageInfo("MembersRequest", $"{ServiceName}.MembersRequest", [RolesField()]),
+                OutputType: new BowireMessageInfo("ClusterState", $"{ServiceName}.ClusterState", []),
+                MethodType: "Unary")
+            {
+                Summary = "Every member of the cluster with its address, roles and status (joining, up, leaving, exiting, down, removed), whether this node can reach it, the leader and the leader of each role.",
+            },
+            new BowireMethodInfo(
+                Name: EventsMethodName,
+                FullName: $"{ServiceName}/{EventsMethodName}",
+                ClientStreaming: false,
+                ServerStreaming: true,
+                InputType: new BowireMessageInfo("EventsRequest", $"{ServiceName}.EventsRequest",
+                [
+                    RolesField(),
+                    new BowireFieldInfo("initialState", 2, "bool", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+                    {
+                        Description = "Start with the current members as events (default true); false for changes from now on only.",
+                    },
+                ]),
+                OutputType: new BowireMessageInfo("ClusterEvent", $"{ServiceName}.ClusterEvent", []),
+                MethodType: "ServerStreaming")
+            {
+                Summary = "Members joining, coming up, leaving, exiting and being removed, becoming unreachable and reachable again, and leader changes, as they happen.",
+            },
+        ]);
+
+    private static BowireFieldInfo RolesField() =>
+        new("roles", 1, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
+        {
+            Description = "Only members with one of these roles; none for all.",
+        };
+
+    internal static bool IsCluster(string service) => string.Equals(service, ServiceName, StringComparison.Ordinal);
+
+    /// <summary>Whether <paramref name="system"/> runs the cluster provider; Cluster.Get throws on any other.</summary>
+    internal static bool RunsCluster(ActorSystem system) =>
+        system is ExtendedActorSystem ext && ext.Provider is global::Akka.Cluster.ClusterActorRefProvider;
+
+    internal static (HashSet<string> Roles, bool InitialState) ReadRequest(IReadOnlyList<string> jsonMessages)
+    {
+        var roles = new HashSet<string>(StringComparer.Ordinal);
+        var initial = true;
+        var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : null;
+        if (string.IsNullOrWhiteSpace(body)) return (roles, initial);
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (roles, initial);
+            if (root.TryGetProperty("roles", out var r))
+            {
+                if (r.ValueKind == JsonValueKind.String) roles.Add(r.GetString()!);
+                else if (r.ValueKind == JsonValueKind.Array)
+                    foreach (var e in r.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String)) roles.Add(e.GetString()!);
+            }
+            if (root.TryGetProperty("initialState", out var i) && i.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                initial = i.GetBoolean();
+        }
+        catch (JsonException)
+        {
+            // A body that is not JSON asks for everything.
+        }
+        return (roles, initial);
+    }
+
+    private static bool Wanted(Member member, HashSet<string> roles) => roles.Count == 0 || member.Roles.Any(roles.Contains);
+
+    internal static ClusterMember ToMember(Member member, bool reachable) => new(
+        Address: member.Address.ToString(),
+        Roles: [.. member.Roles.Order(StringComparer.Ordinal)],
+        Status: StatusName(member.Status),
+        Reachable: reachable,
+        AppVersion: member.AppVersion?.ToString());
+
+    internal static string StatusName(MemberStatus status) => status switch
+    {
+        MemberStatus.Joining => "joining",
+        MemberStatus.Up => "up",
+        MemberStatus.WeaklyUp => "weakly-up",
+        MemberStatus.Leaving => "leaving",
+        MemberStatus.Exiting => "exiting",
+        MemberStatus.Down => "down",
+        MemberStatus.Removed => "removed",
+        _ => status.ToString(),
+    };
+
+    internal static InvokeResult Members(ActorSystem system, IReadOnlyList<string> jsonMessages)
+    {
+        if (!RunsCluster(system)) return Unavailable();
+        var (roles, _) = ReadRequest(jsonMessages);
+        var cluster = global::Akka.Cluster.Cluster.Get(system);
+        var state = cluster.State;
+        var unreachable = state.Unreachable.Select(m => m.UniqueAddress).ToHashSet();
+        var members = state.Members
+            .Where(m => Wanted(m, roles))
+            .Select(m => ToMember(m, !unreachable.Contains(m.UniqueAddress)))
+            .ToList();
+        var roleLeaders = state.AllRoles
+            .Order(StringComparer.Ordinal)
+            .ToDictionary(role => role, role => state.RoleLeader(role)?.ToString(), StringComparer.Ordinal);
+        var answer = new ClusterState(
+            Self: cluster.SelfAddress.ToString(),
+            Leader: state.Leader?.ToString(),
+            RoleLeaders: roleLeaders,
+            Members: members);
+        return new InvokeResult(
+            Response: JsonSerializer.Serialize(answer, ClusterJson.Default.ClusterState),
+            DurationMs: 0,
+            Status: "OK",
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["members"] = members.Count.ToString(CultureInfo.InvariantCulture),
+                ["unreachable"] = members.Count(m => !m.Reachable).ToString(CultureInfo.InvariantCulture),
+            });
+    }
+
+    private static InvokeResult Unavailable() => new(
+        Response: JsonSerializer.Serialize(new ClusterUnavailable(UnavailableReason), ClusterJson.Default.ClusterUnavailable),
+        DurationMs: 0,
+        Status: BowireStreamErrorKinds.NotConfigured,
+        Metadata: new Dictionary<string, string>(StringComparer.Ordinal));
+
+    /// <summary>
+    /// The cluster's events from now on until cancelled, after the current
+    /// members unless the request says otherwise; on a system without a
+    /// cluster, one frame that says why, and the end.
+    /// </summary>
+    internal static async IAsyncEnumerable<string> EventsAsync(
+        ActorSystem system, IReadOnlyList<string> jsonMessages, [EnumeratorCancellation] CancellationToken ct)
+    {
+        if (!RunsCluster(system))
+        {
+            yield return BowireStreamErrorEnvelope.Frame(BowireStreamErrorKinds.NotConfigured, UnavailableReason);
+            yield break;
+        }
+        var (roles, initial) = ReadRequest(jsonMessages);
+        var channel = Channel.CreateUnbounded<ClusterEventFrame>(new UnboundedChannelOptions { SingleReader = true });
+        var cluster = global::Akka.Cluster.Cluster.Get(system);
+        var forwarder = system.ActorOf(Props.Create(() => new ClusterEventForwarder(channel.Writer, roles)));
+        cluster.Subscribe(forwarder,
+            initial ? ClusterEvent.SubscriptionInitialStateMode.InitialStateAsEvents : ClusterEvent.SubscriptionInitialStateMode.InitialStateAsSnapshot,
+            typeof(ClusterEvent.IMemberEvent), typeof(ClusterEvent.IReachabilityEvent),
+            typeof(ClusterEvent.LeaderChanged), typeof(ClusterEvent.RoleLeaderChanged));
+        try
+        {
+            await foreach (var frame in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                yield return JsonSerializer.Serialize(frame, ClusterJson.Default.ClusterEventFrame);
+            }
+        }
+        finally
+        {
+            cluster.Unsubscribe(forwarder);
+            system.Stop(forwarder);
+        }
+    }
+}
+
+/// <summary>Turns the cluster's events into frames for one stream.</summary>
+internal sealed class ClusterEventForwarder : ReceiveActor
+{
+    public ClusterEventForwarder(ChannelWriter<ClusterEventFrame> writer, HashSet<string> roles)
+    {
+        bool Wanted(Member m) => roles.Count == 0 || m.Roles.Any(roles.Contains);
+        static string Now() => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+
+        // With InitialStateAsSnapshot the current state arrives first; a
+        // stream of changes only has no use for it.
+        Receive<ClusterEvent.CurrentClusterState>(_ => { });
+        Receive<ClusterEvent.IMemberEvent>(e =>
+        {
+            if (!Wanted(e.Member)) return;
+            writer.TryWrite(new ClusterEventFrame(Kind(e), ClusterMethods.ToMember(e.Member, reachable: true), null, null, Now()));
+        });
+        Receive<ClusterEvent.UnreachableMember>(e =>
+        {
+            if (Wanted(e.Member))
+                writer.TryWrite(new ClusterEventFrame("unreachable", ClusterMethods.ToMember(e.Member, reachable: false), null, null, Now()));
+        });
+        Receive<ClusterEvent.ReachableMember>(e =>
+        {
+            if (Wanted(e.Member))
+                writer.TryWrite(new ClusterEventFrame("reachable", ClusterMethods.ToMember(e.Member, reachable: true), null, null, Now()));
+        });
+        Receive<ClusterEvent.LeaderChanged>(e =>
+            writer.TryWrite(new ClusterEventFrame("leader-changed", null, e.Leader?.ToString(), null, Now())));
+        Receive<ClusterEvent.RoleLeaderChanged>(e =>
+        {
+            if (roles.Count == 0 || roles.Contains(e.Role))
+                writer.TryWrite(new ClusterEventFrame("role-leader-changed", null, e.Leader?.ToString(), e.Role, Now()));
+        });
+    }
+
+    // The event's own name, as a client reads it: MemberUp -> up.
+    private static string Kind(ClusterEvent.IMemberEvent e) => e switch
+    {
+        ClusterEvent.MemberJoined => "joined",
+        ClusterEvent.MemberUp => "up",
+        ClusterEvent.MemberWeaklyUp => "weakly-up",
+        ClusterEvent.MemberLeft => "left",
+        ClusterEvent.MemberExited => "exited",
+        ClusterEvent.MemberDowned => "downed",
+        ClusterEvent.MemberRemoved => "removed",
+        _ => e.GetType().Name,
+    };
+}

@@ -27,9 +27,13 @@ Version numbers are the published NuGet package versions of
 
 ## Planned
 
-Nothing scheduled. Candidates: tapping cluster membership events, and the
-mailbox view and throughput over the remote tap (today it relays the message
-stream only).
+- **1.4** (in progress) — cluster views in a new package
+  `Kuestenlogik.Bowire.Protocol.Akka.Cluster`: `Cluster/Members` and
+  `Cluster/Events` (#111) so far; sharding, pubsub, singletons, distributed
+  data and remote parity follow (#112–#117, #119).
+
+Further candidates: the mailbox view and throughput over the remote tap
+(today it relays the message stream only).
 
 ---
 

@@ -60,6 +60,10 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
 
     private ActorSystem? _system;
 
+    // #111 — services other packages add (the cluster views), from the host's
+    // service collection.
+    private IReadOnlyList<IBowireAkkaServices> _contributions = [];
+
     /// <inheritdoc />
     public string Name => "Akka.NET";
 
@@ -80,6 +84,9 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         // (the standalone CLI) the methods below return nothing; attaching
         // to a cluster is the Remote package's job (#27).
         _system = serviceProvider?.GetService(typeof(ActorSystem)) as ActorSystem;
+        _contributions = serviceProvider?.GetService(typeof(IEnumerable<IBowireAkkaServices>)) is IEnumerable<IBowireAkkaServices> added
+            ? [.. added]
+            : [];
         // Restarts are counted from here on, so the first look at them is not empty (#101).
         if (_system is ExtendedActorSystem system)
             BowireAkkaExtensionProvider.Instance.Apply(system).Lifecycle.Start();
@@ -194,6 +201,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             LogMethods.Service(Id, _system.EventStream.LogLevel),
         ];
         if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)));
+        foreach (var contribution in _contributions) services.AddRange(contribution.Services(_system, Id));
         return Task.FromResult(services);
     }
 
@@ -205,6 +213,9 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
     {
         if (string.Equals(service, TellServiceName, StringComparison.Ordinal))
             return TellTypedAsync(method, jsonMessages, ct);
+
+        if (_system is not null && _contributions.FirstOrDefault(c => c.Offers(service)) is { } contributed)
+            return contributed.InvokeAsync(_system, service, method, jsonMessages, ct);
 
         if (TreeMethods.IsTree(service)
             && string.Equals(method, TreeMethods.ChildrenMethodName, StringComparison.Ordinal)
@@ -274,6 +285,15 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             // No live system — yield nothing. The UI shows an empty
             // stream which is correct: standalone mode without an
             // attached actor system has no taps to forward.
+            yield break;
+        }
+
+        if (_contributions.FirstOrDefault(c => c.Offers(service)) is { } contributed)
+        {
+            await foreach (var frame in contributed.StreamAsync(ext, service, method, jsonMessages, ct).ConfigureAwait(false))
+            {
+                yield return frame;
+            }
             yield break;
         }
 
