@@ -64,6 +64,7 @@ internal static class ShardingMethods
             {
                 Summary = "Send a message to one entity through its shard region, as a ShardingEnvelope (which Akka.NET routes with any message extractor). Needs a Tell policy whose paths allow the entity (e.g. /system/sharding/orders/*) and the message type.",
             },
+            ShardingEvents.Method(),
         ]);
 
     private static BowireFieldInfo Field(string name, int number, string type, bool repeated, string description) =>

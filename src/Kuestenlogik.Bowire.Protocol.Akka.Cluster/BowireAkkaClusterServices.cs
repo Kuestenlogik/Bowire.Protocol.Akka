@@ -60,6 +60,8 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         ArgumentNullException.ThrowIfNull(system);
         if (ClusterMethods.IsCluster(service) && string.Equals(method, ClusterMethods.EventsMethodName, StringComparison.Ordinal))
             return ClusterMethods.EventsAsync(system, jsonMessages, ct);
+        if (ShardingMethods.IsSharding(service) && string.Equals(method, ShardingEvents.MethodName, StringComparison.Ordinal))
+            return ShardingEvents.StreamAsync(system, jsonMessages, ct);
         if (PubSubMethods.IsPubSub(service) && string.Equals(method, PubSubMethods.SubscribeMethodName, StringComparison.Ordinal))
             return PubSubMethods.SubscribeAsync(system, jsonMessages, ct);
         return AsyncEnumerable.Empty<string>();

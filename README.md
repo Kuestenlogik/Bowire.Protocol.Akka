@@ -312,6 +312,18 @@ The same package adds a `Sharding` service for the entity types this node runs s
   ```
 
   Every tell is logged like the others.
+- **`Sharding/Events`** — shards being allocated and rebalanced, as a stream, from two sources:
+  - **The coordinator's decisions** — `allocated` (to which node), `rebalance-started` (from which node), `handed-off` — on every node, once the host wraps the allocation strategy it starts sharding with. The host's strategy decides as before; the wrapper only writes down what it decided and publishes it on the PubSub topic `bowire-sharding`:
+
+    ```csharp
+    var settings = ClusterShardingSettings.Create(system);
+    var strategy = BowireShardAllocation.Observe(system, "orders",
+        ClusterSharding.Get(system).DefaultShardAllocationStrategy(settings));
+    await ClusterSharding.Get(system).StartAsync("orders", props, settings, extractor, strategy, PoisonPill.Instance);
+    ```
+  - **This node's shards** — `shard-started`, `shard-stopped` — from the actor telemetry the lifecycle view uses (`akka.actor.telemetry.enabled = on`), with no change to the host: a handoff shows as a shard stopping on one node and starting on another. Without the wrapper, the stream starts with a notice saying how to get the coordinator's view.
+
+  Akka.NET has no public rebalance event; these two are what it offers without changing it.
 
 And a `PubSub` service for Distributed PubSub, the cluster's message bus:
 

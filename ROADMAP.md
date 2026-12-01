@@ -29,8 +29,8 @@ Version numbers are the published NuGet package versions of
 
 - **1.4** (in progress) — cluster views in a new package
   `Kuestenlogik.Bowire.Protocol.Akka.Cluster`: `Cluster/Members` and
-  `Cluster/Events` (#111), `Sharding/Regions` and `Sharding/Tell` (#112), `PubSub/Topics`,
-  `PubSub/Subscribe` and `PubSub/Publish` (#114) so far; rebalancing events, singletons, distributed
+  `Cluster/Events` (#111), `Sharding/Regions`, `Sharding/Tell` (#112) and `Sharding/Events` (#128), `PubSub/Topics`,
+  `PubSub/Subscribe` and `PubSub/Publish` (#114) so far; singletons, distributed
   data and remote parity follow (#112–#117, #119).
 
 Further candidates: the mailbox view and throughput over the remote tap
