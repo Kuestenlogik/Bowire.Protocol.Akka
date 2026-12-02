@@ -40,8 +40,9 @@ Version numbers are the published NuGet package versions of
 
 - **1.5** (in progress) — deeper: the tap's answers and payloads in trimmed
   and AOT hosts (#120), serialization diagnostics (#118), routers, dispatchers
-  and the scheduler (#108) so far; security checks (#110, waits for Bowire
-  2.13), Akka.Persistence (#106), Akka.Streams (#107).
+  and the scheduler (#108), stashing actors on the tap (#138) and the
+  Akka.Persistence inspector (#106) so far; security checks (#110, waits for
+  Bowire 2.13), Akka.Streams (#107).
 
 ---
 

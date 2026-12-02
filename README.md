@@ -409,6 +409,37 @@ Two incident questions get their own services:
 
 On an actor system that does not run the cluster provider, these methods answer that `akka.actor.provider = cluster` is missing. Akka.NET has no data centers, so a member carries none. The views run embedded; over the remote tap they come with #117.
 
+## Event-sourced actors: journal, snapshots, recovery
+
+For a host that runs Akka.Persistence, the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Persistence`** adds a `Persistence` service. It only reads: nothing is written, deleted or replayed into an actor.
+
+```bash
+dotnet add package Kuestenlogik.Bowire.Protocol.Akka.Persistence
+```
+
+```csharp
+builder.Services.AddBowireAkkaPersistence();
+```
+
+The journal is read through Akka.Persistence.Query, with the read journal the host names by its plugin id; its configuration is the plugin's own, as for the host's own queries (e.g. `InMemoryReadJournal.DefaultConfiguration()` or `SqlPersistence.DefaultConfiguration` as a fallback):
+
+```hocon
+bowire.akka.persistence {
+  read-journal = "akka.persistence.query.journal.sql"   # or akka.persistence.query.journal.inmem, ...
+  snapshot-store = ""                                   # empty: the system's default snapshot store
+  answer-timeout = 5s                                   # how long the snapshot store has to answer
+}
+```
+
+- **`Persistence/PersistenceIds`** — the persistence ids in the journal, in ordinal order, a page at a time. The journal promises no order, so each page reads all ids and sorts them; the token is the last id of a page.
+- **`Persistence/Events`** — the events of one persistence id by sequence number, a page at a time: type, the event as JSON (rendered as the tap renders a payload; `payloadFormat` as there, default `auto`), when it was written, and its tags. The token is the last sequence number of a page.
+- **`Persistence/FollowEvents`** — the same events from after a token on, then each new one as it is written. An `Events` page's `nextPageToken` or a followed event's `sequenceNr` resumes it exactly there: page up to the head, then follow live.
+- **`Persistence/Tagged`** and **`Persistence/FollowTagged`** — the events with one tag, paged and followed the same way, with the event's `offset` as the cursor; where the read journal offers events by tag.
+- **`Persistence/Snapshot`** — the latest snapshot of a persistence id: its sequence number, when it was taken, its type and the snapshot as JSON. It is a load from the snapshot store, as a recovering actor asks it.
+- **`Persistence/Recoveries`** — the recovery of persistent actors as it happens: `started`, then `completed` with the snapshot it started from, how many events were replayed, the sequence number it reached and how long it took, or `failed` and why. Read from the tap, so the persistent actors run on the tap mailbox (which serves actors with a stash since #138); `paths` narrows it.
+
+A method whose read journal is not named, or does not offer the query, answers `not-configured` and says why.
+
 ## Standalone: attach the bowire CLI to a running cluster
 
 Everything above runs embedded — the workbench inside the host. To watch a cluster from the standalone `bowire` CLI instead, add the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Remote`** (it brings Akka.Cluster.Tools; embedded-only users don't need it).

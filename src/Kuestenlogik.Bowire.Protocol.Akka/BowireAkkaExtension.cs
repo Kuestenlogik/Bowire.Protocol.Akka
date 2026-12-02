@@ -55,6 +55,7 @@ public sealed class BowireAkkaExtension : IExtension
     private volatile Subscriber[] _timed = [];
     private volatile ThroughputCounter[] _counters = [];
     private volatile SerializationSampler[] _samplers = [];
+    private volatile TapObserver[] _observers = [];
 
     // Read on every enqueue and dequeue of every tapped actor, so they are
     // plain volatile reads, kept in step with the arrays (#103).
@@ -67,7 +68,7 @@ public sealed class BowireAkkaExtension : IExtension
         _subscribers = subscribers;
         _timed = [.. subscribers.Where(s => s.Timings)];
         _counters = counters;
-        _watching = subscribers.Length > 0 || counters.Length > 0 || _samplers.Length > 0;
+        _watching = subscribers.Length > 0 || counters.Length > 0 || _samplers.Length > 0 || _observers.Length > 0;
         _timing = counters.Length > 0 || _timed.Length > 0;
         // Whoever waits for the change hears of it, and the next wait is for the one after.
         if (_watching != _watchingSignalFor)
@@ -329,6 +330,35 @@ public sealed class BowireAkkaExtension : IExtension
         }
     }
 
+    /// <summary>
+    /// Start handing tapped messages that <paramref name="wants"/> to
+    /// <paramref name="seen"/>, with the recipient's path and when it arrived:
+    /// another package's view of the messages themselves, such as the
+    /// recovery of persistent actors (#106). Both run inside the sender's
+    /// Tell, so they are quick and do not throw; one that does is not asked
+    /// again for that message. Pass the observer to <see cref="StopObserving"/> when done.
+    /// </summary>
+    internal TapObserver StartObserving(Func<object, bool> wants, Action<string, object, DateTime> seen)
+    {
+        var observer = new TapObserver(wants, seen);
+        lock (_lock)
+        {
+            _observers = [.. _observers, observer];
+            Swap(_subscribers, _counters);
+        }
+        return observer;
+    }
+
+    /// <summary>Tear-down counterpart to <see cref="StartObserving"/>.</summary>
+    internal void StopObserving(TapObserver observer)
+    {
+        lock (_lock)
+        {
+            _observers = [.. _observers.Where(o => o != observer)];
+            Swap(_subscribers, _counters);
+        }
+    }
+
     internal void RegisterMailbox(string path, BowireTapMessageQueue queue) => _mailboxes[path] = queue;
 
     // Only this queue: an actor re-created under the same name has already
@@ -505,7 +535,8 @@ public sealed class BowireAkkaExtension : IExtension
         var subscribers = _subscribers;
         var counters = _counters;
         var samplers = _samplers;
-        if (subscribers.Length == 0 && counters.Length == 0 && samplers.Length == 0) return;
+        var observers = _observers;
+        if (subscribers.Length == 0 && counters.Length == 0 && samplers.Length == 0 && observers.Length == 0) return;
         var msg = envelope.Message;
         if (msg is not null && RemoteSend.IsSend(msg))
         {
@@ -527,6 +558,7 @@ public sealed class BowireAkkaExtension : IExtension
             {
                 sampler.Offer(msg);
             }
+            if (observers.Length > 0) Observe(observers, recipient, msg);
         }
         if (subscribers.Length == 0) return;
 
@@ -545,6 +577,22 @@ public sealed class BowireAkkaExtension : IExtension
             // A sender with a host lives on another node (#130).
             SenderNode = senderAddress is { HasGlobalScope: true } ? senderAddress.ToString() : null,
         }, msg);
+    }
+
+    private static void Observe(TapObserver[] observers, string recipient, object msg)
+    {
+        DateTime? now = null;
+        foreach (var observer in observers)
+        {
+            try
+            {
+                if (observer.Wants(msg)) observer.Seen(recipient, msg, now ??= DateTime.UtcNow);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // An observer's failure never breaks delivery.
+            }
+        }
     }
 
     // #130 — the message inside Akka.Remote's Send, with the full addresses of
@@ -786,4 +834,11 @@ public sealed class BowireAkkaExtensionProvider : ExtensionIdProvider<BowireAkka
     /// <inheritdoc />
     public override BowireAkkaExtension CreateExtension(ExtendedActorSystem system) =>
         new(system);
+}
+
+/// <summary>One observer of tapped messages; see <see cref="BowireAkkaExtension.StartObserving"/>.</summary>
+internal sealed class TapObserver(Func<object, bool> wants, Action<string, object, DateTime> seen)
+{
+    public Func<object, bool> Wants { get; } = wants;
+    public Action<string, object, DateTime> Seen { get; } = seen;
 }

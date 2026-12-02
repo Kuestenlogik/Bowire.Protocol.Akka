@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Persistence inspector for the Bowire Akka.NET plugin: the persistence ids of a journal, the events of one id paged by sequence number and followed live, the latest snapshot, events by tag, and the recovery of persistent actors as it happens. Read-only. Adds the Persistence service to the akka protocol; a separate package so that hosts without Akka.Persistence do not pull it in.</Description>
+    <PackageId>Kuestenlogik.Bowire.Protocol.Akka.Persistence</PackageId>
+    <PackageTags>bowire;bowire-plugin;akka;akka-net;akka-persistence;event-sourcing;journal;snapshots;developer-tools</PackageTags>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kuestenlogik.Bowire.Protocol.Akka\Kuestenlogik.Bowire.Protocol.Akka.csproj" />
+    <PackageReference Include="Kuestenlogik.Bowire" />
+    <PackageReference Include="Akka.Persistence" />
+    <PackageReference Include="Akka.Persistence.Query" />
+    <PackageReference Include="Akka.Streams" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Persistence.Tests" />
+  </ItemGroup>
+
+</Project>

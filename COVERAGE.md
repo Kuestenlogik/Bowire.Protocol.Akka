@@ -6,11 +6,11 @@ What this plugin covers from the Akka.NET surface, and what it deliberately does
 
 | Source | Carrier | Tested | Notes |
 |--------|---------|:-:|-------|
-| **Mailbox enqueue** | `BowireTapMailbox` → `BowireTapMessageQueue` | ✅ | Custom `MailboxType` wraps the standard unbounded queue. Every `Enqueue` forwards a `TappedMessage` to the per-`ActorSystem` extension. |
+| **Mailbox enqueue** | `BowireTapMailbox` → `BowireTapMessageQueue` | ✅ | Custom `MailboxType` wraps the standard unbounded queue, deque-based so actors with a stash run on it (#138). Every `Enqueue` forwards a `TappedMessage` to the per-`ActorSystem` extension. |
 | **DeadLetters** | `BowireAkkaExtension/DeadLetterListener` | ✅ | Subscribes to the system's `EventStream`, republishes every `Akka.Event.DeadLetter` as a `TappedMessage` with `IsDeadLetter = true`. |
 | **Remote tap** (standalone CLI) | `Kuestenlogik.Bowire.Protocol.Akka.Remote` — relay behind the ClusterClient receptionist | ✅ | Opt-in on the host (`EnableBowireRemoteTap`), read-only; filter and payload rendering in the host; lease + heartbeat so a vanished CLI stops being served (#27, `RemoteTapTests` against a real one-node cluster over loopback). |
 | Cluster gossip / membership | cluster event stream | ⏳ | Not tapped. |
-| Persistence write / recovery events | journal hooks | ⏳ | Same — 1.1.0+. |
+| **Persistence** — journal, snapshots, recovery | `Kuestenlogik.Bowire.Protocol.Akka.Persistence` — Akka.Persistence.Query, the snapshot store, the tap of persistent actors | ✅ | Read-only: persistence ids and events paged by a stable cursor and followed live from it, events by tag, the latest snapshot, recovery started / completed / failed with replay count and duration (#106, `JournalTests` against the in-memory journal and Akka.Persistence.Sql on SQLite). |
 | ActorSystem lifecycle (start, terminate) | `EventStream` `Terminated` | ⏳ | Optional addition once the cluster track lands. |
 
 ## Opt-in modes
