@@ -26,8 +26,14 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 ///     attach it via <c>props.WithMailbox("akka.actor.bowire-tap")</c>.
 ///   </item>
 /// </list>
+/// Its queue is deque-based, so it serves actors with a stash too, persistent
+/// actors among them (#138). In the global mode Akka gives an actor that
+/// needs a deque a mailbox of its own unless
+/// <c>akka.actor.mailbox.requirements</c> maps
+/// <c>"Akka.Dispatch.IUnboundedDequeBasedMessageQueueSemantics"</c> to a
+/// section with this mailbox type.
 /// </summary>
-public sealed class BowireTapMailbox : MailboxType, IProducesMessageQueue<UnboundedMessageQueue>
+public sealed class BowireTapMailbox : MailboxType, IProducesMessageQueue<UnboundedDequeMessageQueue>
 {
     /// <summary>Standard MailboxType ctor — Akka resolves it via reflection.</summary>
     public BowireTapMailbox(Settings settings, Config config) : base(settings, config) { }
@@ -51,6 +57,11 @@ public sealed class BowireTapMailbox : MailboxType, IProducesMessageQueue<Unboun
 /// queue and these five members, so delivery behaves the same.
 /// </para>
 /// <para>
+/// What an actor unstashes goes back in front of the queue, on a stack only
+/// the actor's own thread touches, as in Akka's deque queue (#138). It was
+/// tapped when it first arrived and is not tapped again.
+/// </para>
+/// <para>
 /// The handling of a message ends where the mailbox next turns to its queue
 /// on the same thread: Akka's run loop dequeues, invokes the actor, and then
 /// either dequeues again or, at the dispatcher's throughput limit, asks
@@ -59,7 +70,7 @@ public sealed class BowireTapMailbox : MailboxType, IProducesMessageQueue<Unboun
 /// loop and closes nothing.
 /// </para>
 /// </remarks>
-internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQueueSemantics
+internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedDequeBasedMessageQueueSemantics
 {
     // While somebody wants timings, a message is queued inside this, with the
     // time it was enqueued. Otherwise the queue holds the envelope as Akka's
@@ -71,6 +82,11 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
     private sealed record InFlight(Envelope Envelope, long WaitTicks, long DequeuedAt, int Thread);
 
     private readonly ConcurrentQueue<Envelope> _queue = new();
+    // Unstashed messages, the next first. Only the actor's thread pushes and
+    // takes; the lock is for the mailbox view, which copies it from another
+    // thread. Taken on unstash and when looking, never for a message that
+    // was not stashed: those find the count at zero.
+    private readonly Stack<Envelope> _prepended = new();
     private readonly BowireAkkaExtension? _extension;
     private readonly string _ownerPath;
     private InFlight? _inFlight;
@@ -100,12 +116,12 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
         get
         {
             if (_inFlight is not null) Finish();
-            return !_queue.IsEmpty;
+            return _prepended.Count > 0 || !_queue.IsEmpty;
         }
     }
 
     /// <inheritdoc />
-    public int Count => _queue.Count;
+    public int Count => _prepended.Count + _queue.Count;
 
     /// <summary>
     /// The first <paramref name="count"/> queued envelopes, oldest first,
@@ -117,6 +133,13 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
     {
         var head = new List<Envelope>(Math.Min(count, 64));
         if (count <= 0) return head;
+        Envelope[] unstashed;
+        lock (_prepended) unstashed = _prepended.ToArray();
+        foreach (var first in unstashed)
+        {
+            head.Add(first);
+            if (head.Count >= count) return head;
+        }
         foreach (var queued in _queue)
         {
             head.Add(Unwrap(queued));
@@ -148,6 +171,12 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
             : envelope);
     }
 
+    /// <inheritdoc />
+    public void EnqueueFirst(Envelope envelope)
+    {
+        lock (_prepended) _prepended.Push(envelope);
+    }
+
     private static Envelope Unwrap(Envelope queued) =>
         queued.Message is Timed timed ? new Envelope(timed.Message, queued.Sender) : queued;
 
@@ -155,6 +184,11 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
     public bool TryDequeue(out Envelope envelope)
     {
         if (_inFlight is not null) Finish();
+        if (_prepended.Count > 0)
+        {
+            lock (_prepended) envelope = _prepended.Pop();
+            return true;
+        }
         if (!_queue.TryDequeue(out envelope)) return false;
         if (envelope.Message is not Timed timed) return true;
 
@@ -193,6 +227,16 @@ internal sealed class BowireTapMessageQueue : IMessageQueue, IUnboundedMessageQu
         // still queued goes to dead letters, as with Akka's own queue.
         _inFlight = null;
         _extension?.UnregisterMailbox(_ownerPath, this);
+        Envelope[] unstashed;
+        lock (_prepended)
+        {
+            unstashed = _prepended.ToArray();
+            _prepended.Clear();
+        }
+        foreach (var first in unstashed)
+        {
+            deadletters.Enqueue(owner, first);
+        }
         while (_queue.TryDequeue(out var queued))
         {
             deadletters.Enqueue(owner, Unwrap(queued));

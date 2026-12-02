@@ -10,7 +10,7 @@ Bowire protocol plugin for **[Akka.NET](https://getakka.net/)** actor systems. S
 
 ## What it does
 
-- **Mailbox tap** — a custom Akka.NET `MailboxType` (`BowireTapMailbox`) wraps the standard unbounded queue and forwards every enqueue to a per-actor-system extension. Opt in globally (default-mailbox swap) or per actor (`Props.WithMailbox(...)`).
+- **Mailbox tap** — a custom Akka.NET `MailboxType` (`BowireTapMailbox`) wraps the standard unbounded (deque-based, so stashing actors work) queue and forwards every enqueue to a per-actor-system extension. Opt in globally (default-mailbox swap) or per actor (`Props.WithMailbox(...)`).
 - **DeadLetters capture** — the extension subscribes to the actor system's `EventStream` and republishes every `Akka.Event.DeadLetter` through the same channel with `IsDeadLetter = true`, so undeliverable messages surface without any per-actor opt-in.
 - **`IExtension` integration** — `BowireAkkaExtension` owns the active subscriber list and the dead-letter bridge. When nobody is watching, each enqueue costs a single subscriber-count check; the message is only marshalled once at least one subscriber is attached.
 - **Bowire streaming pane** — `BowireAkkaProtocol` exposes two server-streaming methods — `Tap/MonitorMessages` yields `TappedMessage` envelopes as JSON, `Tap/Throughput` messages per second per actor — and one unary method, `Tap/Mailboxes`, that shows what is waiting in each tapped mailbox.
@@ -73,6 +73,15 @@ var orders = system.ActorOf(
 
 ```hocon
 akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
+```
+
+Actors with a stash, persistent actors among them, run on the tap mailbox too: its queue is deque-based, so what an actor unstashes goes back to the head in order, and the mailbox view shows it there. It is tapped once, when it first arrived. In the global mode Akka gives such an actor a mailbox of its own unless the requirement is mapped to the tap as well:
+
+```hocon
+akka.actor.bowire-tap.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
+akka.actor.mailbox.requirements {
+  "Akka.Dispatch.IUnboundedDequeBasedMessageQueueSemantics" = akka.actor.bowire-tap
+}
 ```
 
 Both modes capture dead letters, and they can be combined — an actor that asks for the named tap mailbox explicitly is tapped once, not twice. The dead-letter bridge is created when the first Bowire client subscribes, so it never runs into the actor system's own bootstrap (up to 1.0.21 it was spawned at bootstrap, which the global mode made fail — dead letters were silently missing there). Should creating it ever fail, the actor system's log says so and the next subscriber tries again.
