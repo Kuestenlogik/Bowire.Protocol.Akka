@@ -54,6 +54,7 @@ public sealed class BowireAkkaExtension : IExtension
     private volatile Subscriber[] _subscribers = [];
     private volatile Subscriber[] _timed = [];
     private volatile ThroughputCounter[] _counters = [];
+    private volatile SerializationSampler[] _samplers = [];
 
     // Read on every enqueue and dequeue of every tapped actor, so they are
     // plain volatile reads, kept in step with the arrays (#103).
@@ -66,9 +67,10 @@ public sealed class BowireAkkaExtension : IExtension
         _subscribers = subscribers;
         _timed = [.. subscribers.Where(s => s.Timings)];
         _counters = counters;
-        _watching = subscribers.Length > 0 || counters.Length > 0;
+        _watching = subscribers.Length > 0 || counters.Length > 0 || _samplers.Length > 0;
         _timing = counters.Length > 0 || _timed.Length > 0;
     }
+
     // Every live tap mailbox by owner path (#28). Filled at actor creation,
     // emptied at actor stop — nothing per message.
     private readonly ConcurrentDictionary<string, BowireTapMessageQueue> _mailboxes = new(StringComparer.Ordinal);
@@ -272,6 +274,32 @@ public sealed class BowireAkkaExtension : IExtension
         return counter;
     }
 
+    /// <summary>
+    /// Start sampling tapped messages for serialization diagnostics (#118):
+    /// the first <paramref name="first"/> of each type, then every
+    /// <paramref name="every"/>-th. Pass the sampler to <see cref="StopSampling"/> when done.
+    /// </summary>
+    internal SerializationSampler StartSampling(int first, int every)
+    {
+        var sampler = new SerializationSampler(System, first, every);
+        lock (_lock)
+        {
+            _samplers = [.. _samplers, sampler];
+            Swap(_subscribers, _counters);
+        }
+        return sampler;
+    }
+
+    /// <summary>Tear-down counterpart to <see cref="StartSampling"/>.</summary>
+    internal void StopSampling(SerializationSampler sampler)
+    {
+        lock (_lock)
+        {
+            _samplers = [.. _samplers.Where(s => s != sampler)];
+            Swap(_subscribers, _counters);
+        }
+    }
+
     internal void RegisterMailbox(string path, BowireTapMessageQueue queue) => _mailboxes[path] = queue;
 
     // Only this queue: an actor re-created under the same name has already
@@ -447,14 +475,15 @@ public sealed class BowireAkkaExtension : IExtension
     {
         var subscribers = _subscribers;
         var counters = _counters;
-        if (subscribers.Length == 0 && counters.Length == 0) return;
+        var samplers = _samplers;
+        if (subscribers.Length == 0 && counters.Length == 0 && samplers.Length == 0) return;
         var msg = envelope.Message;
         if (msg is not null && RemoteSend.IsSend(msg))
         {
             // #130 — Akka.Remote's envelope of an outgoing message: shown once,
             // at its first hop, as the message it carries; not counted as the
             // remoting actors' own traffic.
-            if (subscribers.Length > 0) PublishSend(recipient, msg);
+            if (subscribers.Length > 0 || samplers.Length > 0) PublishSend(recipient, msg);
             return;
         }
         var type = msg?.GetType().FullName ?? "<null>";
@@ -462,6 +491,13 @@ public sealed class BowireAkkaExtension : IExtension
         foreach (var counter in counters)
         {
             counter.Record(recipient);
+        }
+        if (msg is not null)
+        {
+            foreach (var sampler in samplers)
+            {
+                sampler.Offer(msg);
+            }
         }
         if (subscribers.Length == 0) return;
 
@@ -488,7 +524,8 @@ public sealed class BowireAkkaExtension : IExtension
     {
         if (!RemoteSend.TryRead(send, hop, out var message, out var recipient, out var sender)) return;
         var subscribers = _subscribers;
-        if (subscribers.Length == 0) return;
+        var samplers = _samplers;
+        if (subscribers.Length == 0 && samplers.Length == 0) return;
         var self = System.Provider.DefaultAddress;
         var to = recipient!.Path.ToStringWithAddress(self);
         // A message sent through an ActorSelection travels to the other
@@ -504,6 +541,15 @@ public sealed class BowireAkkaExtension : IExtension
         // system actor to another, not what anybody taps for.
         if (Patterns.WithoutAddress(to).StartsWith("/system/", StringComparison.Ordinal)
             && Patterns.WithoutAddress(from).StartsWith("/system/", StringComparison.Ordinal)) return;
+        // What actually crosses the wire (#118).
+        if (message is not null)
+        {
+            foreach (var sampler in samplers)
+            {
+                sampler.Offer(message);
+            }
+        }
+        if (subscribers.Length == 0) return;
         FanOut(subscribers, new TappedMessage(
             Recipient: to,
             Sender: from,

@@ -134,6 +134,16 @@ The counts are taken where the tap sees the message, not from the message stream
 
 `path` is a prefix, from the root as above or with the system's address (`akka://Harbor/user/dock`). All fields are optional; `head` is clamped to 0–100 (default 5). Nothing is taken off a queue: the head is read from a snapshot, and the actor goes on processing every message in the order it was sent. The view knows a mailbox from the moment the actor is created until it stops — registering it is the only cost, once per actor, none per message.
 
+### What the messages would do on the wire
+
+Inside one process Akka never serializes, so a message type that cannot cross the network, or crosses it with a serializer nobody chose, is found only in a cluster. `Serialization/Report` (a stream) finds it before: while it is open, the tap samples the first messages of each tapped type and then every n-th, serializes each with the serializer Akka binds to its type, reads it back, and sends a report every interval:
+
+```json
+{ "intervalMs": 2000, "first": 5, "every": 100, "nearPercent": 80 }
+```
+
+Each type in the report has its serializer, whether the host bound it on purpose (another serializer than the one `System.Object` falls back to, or a binding for the type or a base class), how many messages were seen and sampled, failures with the last error, and the average and largest size. `findings` flags a type that `fails`, uses the `default-serializer`, comes near the remote transport's `akka.remote.dot-netty.tcp.maximum-frame-size` (`near-frame-size`, from `nearPercent` of it) or is above it (`exceeds-frame-size`); the report names the frame size when the host configures remoting. Messages leaving the node are sampled as they go out when the remoting dispatcher is on the tap mailbox. Serializing happens on the stream's own task, never in the sender's `Tell`; while no report is open nothing is sampled (#118).
+
 ### The actor tree
 
 `Tree/Children` lists an actor's children in name order: each with its type, how many children it has, the messages waiting in its mailbox, its restarts (with actor telemetry on), and whether it is tapped and whether Tell may reach it. It sees every actor, tapped or not, read through Akka's public API. Ask for `/` to get the two guardians, `/user` (the default) or any actor's path:

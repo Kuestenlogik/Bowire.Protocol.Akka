@@ -203,6 +203,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             TreeMethods.Service(Id),
             LifecycleMethods.Service(Id),
             LogMethods.Service(Id, _system.EventStream.LogLevel),
+            SerializationMethods.Service(Id),
         ];
         if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)));
         foreach (var contribution in _contributions) services.AddRange(contribution.Services(_system, Id));
@@ -309,6 +310,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             await foreach (var e in LogMethods.EventsAsync(extension.Log, jsonMessages, ct).ConfigureAwait(false))
             {
                 yield return e;
+            }
+            yield break;
+        }
+
+        if (SerializationMethods.IsSerialization(service))
+        {
+            if (!string.Equals(method, SerializationMethods.ReportMethodName, StringComparison.Ordinal)) yield break;
+            await foreach (var report in SerializationMethods.ReportAsync(ext, extension, jsonMessages, ct).ConfigureAwait(false))
+            {
+                yield return report;
             }
             yield break;
         }
