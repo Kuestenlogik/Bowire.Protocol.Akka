@@ -11,8 +11,7 @@ Version numbers are the published NuGet package versions of
   `IsDeadLetter` flag on the envelope.
 - **1.0.2 – 1.0.21** — dependency, packaging, and CI maintenance; no
   protocol changes.
-- **1.1.0** *(current)* — everything planned for 1.1.0 and 1.2.0, in one
-  release:
+- **1.1.0** — everything planned for 1.1.0 and 1.2.0, in one release:
   - `Tap/Throughput` — messages per second per actor, counted at the tap (#29).
   - `Tap/Mailboxes` — depth and head of each tap mailbox, nothing dequeued (#28).
   - A filter on `Tap/MonitorMessages` per actor path and message type,
@@ -24,18 +23,25 @@ Version numbers are the published NuGet package versions of
     `bowire` CLI attaches to a running cluster over ClusterClient (#27).
   - Dead letters also in the global-default mailbox mode, the documented wire
     keys match the code, tests for every wiring mode (#33, #34, #36).
+- **1.2.0** — Tell in trimmed and AOT hosts through registered JSON type info
+  (#90), a form per message type (#105), hand entry (#91).
+- **1.4.0** *(current)* — the v1.3 and v1.4 milestones in one release:
+  - See what runs: the actor tree and its view (#100, #124), lifecycle and
+    supervision (#101), the log (#102), mailbox wait and processing time
+    (#103), Ask (#104), MCP tools (#109).
+  - New package `Kuestenlogik.Bowire.Protocol.Akka.Cluster`: membership and
+    its view (#111, #127), sharding (#112, #128), distributed pubsub (#114,
+    #129), distributed data (#115), singletons and split brain (#116).
+  - The remote tap: every method (#117), one tap across nodes (#113), a
+    message followed across them (#130), Akka.Management as a way in (#119,
+    #131).
 
 ## Planned
 
-- **1.4** (in progress) — cluster views in a new package
-  `Kuestenlogik.Bowire.Protocol.Akka.Cluster`: `Cluster/Members` and
-  `Cluster/Events` (#111) with the members view in the workbench (#127), `Sharding/Regions`, `Sharding/Tell` (#112) and `Sharding/Events` (#128), `PubSub/Topics`,
-  `PubSub/Subscribe` and `PubSub/Publish` (#114), `DistributedData/Keys`, `Get` and
-  `Changes` (#115), `Singletons` and `SplitBrain` (#116) so far; every method over the remote tap (#117), one tap across nodes (#113) and a message followed across them (#130);
-  Akka.Management as a way in: the relay found through it and `Cluster/SeedNodes` (#131).
-
-Further candidates: the mailbox view and throughput over the remote tap
-(today it relays the message stream only).
+- **1.5** (in progress) — deeper: the tap's answers and payloads in trimmed
+  and AOT hosts (#120) so far; security checks (#110), serialization
+  diagnostics (#118), routers, dispatchers and the scheduler (#108),
+  Akka.Persistence (#106), Akka.Streams (#107).
 
 ---
 

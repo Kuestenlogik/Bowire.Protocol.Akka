@@ -101,6 +101,13 @@ public sealed class TellPolicy
     /// <summary>The JSON type info of the allowed type named <paramref name="name"/>: what it is read with, and what its form is built from.</summary>
     internal JsonTypeInfo TypeInfo(string name) => _infos[name];
 
+    /// <summary>The type info the host gave for <paramref name="type"/>; null for a type read by reflection or not allowed.</summary>
+    internal JsonTypeInfo? RegisteredTypeInfo(Type type) =>
+        _infos.TryGetValue(type.FullName ?? type.Name, out var info) && info.Type == type
+            && !ReferenceEquals(info.Options, s_reflectionOptions)
+            ? info
+            : null;
+
     /// <summary>Read <paramref name="message"/> as the allowed type named <paramref name="name"/>; no message reads as <c>{}</c>.</summary>
     internal object? Read(string name, JsonElement message)
     {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Akka.Actor;
 
@@ -52,6 +53,11 @@ internal static class RemoteSend
         return recipient is not null;
     }
 
+    // The type is Akka.Remote's, internal, and reached only through the
+    // message object; the dependency keeps its properties in a trimmed host.
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties, SendTypeName, "Akka.Remote")]
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "The type is EndpointManager.Send, whose properties the DynamicDependency above keeps; a type without them finds nothing and the tap leaves the send out. https://github.com/Kuestenlogik/Bowire.Protocol.Akka/issues/120")]
     private static Accessors? Lookup(Type type)
     {
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

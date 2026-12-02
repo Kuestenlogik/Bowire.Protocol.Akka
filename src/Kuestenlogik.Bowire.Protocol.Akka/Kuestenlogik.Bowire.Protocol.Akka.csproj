@@ -5,6 +5,8 @@
     <PackageId>Kuestenlogik.Bowire.Protocol.Akka</PackageId>
     <PackageTags>bowire;bowire-plugin;akka;akka-net;actor-model;dead-letters;mailbox;streaming;developer-tools</PackageTags>
     <IsPackable>true</IsPackable>
+    <!-- Trim and AOT analyzers on (#120): the plugin runs in a trimmed or AOT host. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

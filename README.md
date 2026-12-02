@@ -409,6 +409,8 @@ Each observation is a `TappedMessage`, serialized to JSON:
 
 The tap sees the message before anything serializes it — inside one process Akka never does — so protobuf or Hyperion bindings need no decoding; they only matter for `akka`, which shows what they would send.
 
+A type registered with its source-generated JSON type info — through `BowireAkkaSetup` or `TellPolicy.For`, as for Tell — is written from it in `auto` and `properties`, under your context's options and without reflection; in `auto` a JSON serializer the actor system binds to the type still comes first. Everything else is read by reflection, and only where the host allows it. A trimmed or AOT publish turns `JsonSerializerIsReflectionEnabledByDefault` off by default, and there an unregistered message has `PayloadJson: null` and its `Payload` string. The plugin itself builds with the trim and AOT analyzers on, and its answers (the stream, mailboxes, throughput, Tell) are written from source-generated type info (#120).
+
 Rendering happens inside the sender's `Tell`, so it only happens while somebody asked for it, and once per message and format however many readers did. A message that will not render in the chosen format, or whose JSON is above 256 KB, has `PayloadJson: null` and is delivered as usual.
 
 With `"timings": true` in the `MonitorMessages` request, every message also comes a second time once its actor has handled it. That second event has `"Stage": "processed"`, `WaitMs` (time in the mailbox) and `ProcessingMs` (time the actor took), and leaves out `PayloadJson`. Without the flag, the stream is as before.

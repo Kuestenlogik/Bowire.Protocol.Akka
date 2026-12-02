@@ -260,7 +260,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var snapshot = BowireAkkaExtensionProvider.Instance.Apply(ext).SnapshotMailboxes(path, head, nonEmptyOnly);
             return Task.FromResult(new InvokeResult(
-                Response: JsonSerializer.Serialize(snapshot),
+                Response: JsonSerializer.Serialize(snapshot, TapJson.Default.IReadOnlyListMailboxSnapshot),
                 DurationMs: watch.ElapsedMilliseconds,
                 Status: "OK",
                 Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
@@ -328,7 +328,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             var (interval, top) = ReadThroughputRequest(jsonMessages);
             await foreach (var snapshot in StreamThroughputAsync(extension, interval, top, ct).ConfigureAwait(false))
             {
-                yield return JsonSerializer.Serialize(snapshot);
+                yield return JsonSerializer.Serialize(snapshot, TapJson.Default.ThroughputSnapshot);
             }
             yield break;
         }
@@ -338,7 +338,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         {
             await foreach (var tap in reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
-                yield return JsonSerializer.Serialize(tap);
+                yield return JsonSerializer.Serialize(tap, TapJson.Default.TappedMessage);
             }
         }
         finally

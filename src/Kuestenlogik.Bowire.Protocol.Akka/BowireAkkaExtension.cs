@@ -79,6 +79,7 @@ public sealed class BowireAkkaExtension : IExtension
     private readonly object _bridgeLock = new();
     private IActorRef? _deadLetterListener;
     private readonly string _deadLetterPath;
+    private readonly BowireAkkaSetup? _setup;
 
     /// <summary>The actor system this extension instance belongs to.</summary>
     public ExtendedActorSystem System { get; }
@@ -88,6 +89,8 @@ public sealed class BowireAkkaExtension : IExtension
         System = system;
         _deadLetterPath = system.DeadLetters.Path.ToString();
         TellPolicy = ReadTellPolicy(system);
+        var setup = system.Settings.Setup.Get<BowireAkkaSetup>();
+        _setup = setup.HasValue ? setup.Value : null;
         // Nothing is spawned here either: the tracker starts its listener when
         // the plugin starts in a host or somebody asks (#101).
         Lifecycle = new LifecycleTracker(system);
@@ -159,6 +162,24 @@ public sealed class BowireAkkaExtension : IExtension
         // Every tell leaves a line in the system's own log: who asked is the
         // workbench, what and where is here.
         System.Log.Info("Bowire: told {0} a {1}", target.Path, target.Message.GetType().FullName);
+
+    /// <summary>
+    /// The JSON type info the host registered for <paramref name="type"/>,
+    /// through <see cref="BowireAkkaSetup"/> or <see cref="TellPolicy.For"/>;
+    /// null when it registered none. The tap renders such a message from it,
+    /// without reflection (#120).
+    /// </summary>
+    internal JsonTypeInfo? RegisteredTypeInfo(Type type)
+    {
+        if (_setup is { } setup)
+        {
+            foreach (var info in setup.TellTypes)
+            {
+                if (info.Type == type) return info;
+            }
+        }
+        return TellPolicy?.RegisteredTypeInfo(type);
+    }
 
     /// <summary>
     /// The policy from <c>bowire.akka.tell { paths = [...], message-types = [...] }</c>,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -62,6 +63,14 @@ public enum PayloadFormat
 /// above <see cref="MaxBytes"/> is left out too — the string rendering is
 /// still there.
 /// </para>
+/// <para>
+/// A type the host registered with its JSON type info (through
+/// <see cref="BowireAkkaSetup"/> or <see cref="TellPolicy.For"/>) is written
+/// from it, without reflection (#120). Everything else is read by reflection,
+/// and only where the host allows it: a trimmed or AOT host turns
+/// <see cref="JsonSerializer.IsReflectionEnabledByDefault"/> off by default,
+/// and there an unregistered message keeps just its string rendering.
+/// </para>
 /// </remarks>
 internal static class PayloadRenderer
 {
@@ -71,24 +80,42 @@ internal static class PayloadRenderer
     private const int MaxDepth = 8;
     private const int MaxItems = 100;
 
-    private static readonly JsonSerializerOptions PropertyOptions = new()
-    {
-        ReferenceHandler = ReferenceHandler.IgnoreCycles,
-        MaxDepth = 32,
-        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
-        Converters = { new JsonStringEnumConverter() },
-    };
+    private const string ReflectionReason =
+        "Renders an unregistered message by reflection; only reached where JsonSerializer.IsReflectionEnabledByDefault is on.";
+
+    // Built on first use by the reflection path only.
+    private static JsonSerializerOptions? s_propertyOptions;
+
+    /// <summary>
+    /// Reflection is the host's to allow. <see cref="JsonSerializer.IsReflectionEnabledByDefault"/>
+    /// is off by default in a trimmed or AOT publish (PublishTrimmed and
+    /// PublishAot set <c>JsonSerializerIsReflectionEnabledByDefault</c> to
+    /// false), and the reflection paths below run only when it is on.
+    /// </summary>
+    [FeatureGuard(typeof(RequiresUnreferencedCodeAttribute))]
+    [FeatureGuard(typeof(RequiresDynamicCodeAttribute))]
+    [UnconditionalSuppressMessage("Trimming", "IL4000",
+        Justification = "No built-in guard stands for trimming; JsonSerializer.IsReflectionEnabledByDefault is the switch a trimmed or AOT publish turns off, and with it on the host has chosen reflection. https://github.com/Kuestenlogik/Bowire.Protocol.Akka/issues/120")]
+    private static bool ReflectionAllowed => JsonSerializer.IsReflectionEnabledByDefault && RuntimeFeature.IsDynamicCodeSupported;
 
     internal static JsonElement? Render(ExtendedActorSystem system, object? message, PayloadFormat format)
     {
         if (message is null || format == PayloadFormat.None) return null;
         try
         {
+            if (format == PayloadFormat.Akka) return AkkaWire(system, message);
+            if (format is PayloadFormat.Auto or PayloadFormat.Properties
+                && BowireAkkaExtensionProvider.Instance.Apply(system).RegisteredTypeInfo(message.GetType()) is { } registered)
+            {
+                return format == PayloadFormat.Auto && Configured(system, message) is { } custom
+                    ? custom
+                    : Json(JsonSerializer.SerializeToUtf8Bytes(message, registered));
+            }
+            if (!ReflectionAllowed) return format == PayloadFormat.Auto ? Configured(system, message) : null;
             return format switch
             {
                 PayloadFormat.Properties => Properties(message),
                 PayloadFormat.Fields => Fields(message),
-                PayloadFormat.Akka => AkkaWire(system, message),
                 _ => Auto(system, message),
             };
         }
@@ -98,11 +125,19 @@ internal static class PayloadRenderer
         }
     }
 
+    // A JSON serializer the actor system binds to the type on purpose: its
+    // own JSON, as the host meant it. Akka's default JSON is not that.
+    private static JsonElement? Configured(ExtendedActorSystem system, object message) =>
+        Try(() => system.Serialization.FindSerializerFor(message)) is { } configured and not NewtonSoftJsonSerializer
+            ? Json(Try(() => configured.ToBinary(message)))
+            : null;
+
+    [RequiresUnreferencedCode(ReflectionReason)]
+    [RequiresDynamicCode(ReflectionReason)]
     private static JsonElement? Auto(ExtendedActorSystem system, object message)
     {
+        if (Configured(system, message) is { } custom) return custom;
         var configured = Try(() => system.Serialization.FindSerializerFor(message));
-        if (configured is not null and not NewtonSoftJsonSerializer && Json(Try(() => configured.ToBinary(message))) is { } custom)
-            return custom;
         if (Protobuf(message) is { } proto) return proto;
         var properties = TryJson(() => Properties(message));
         if (properties is { ValueKind: JsonValueKind.Object } p && !p.EnumerateObject().Any() && InstanceFields(message.GetType()).Any())
@@ -113,8 +148,19 @@ internal static class PayloadRenderer
             : Fields(message);
     }
 
-    private static JsonElement? Properties(object message) =>
-        Json(JsonSerializer.SerializeToUtf8Bytes(message, message.GetType(), PropertyOptions));
+    [RequiresUnreferencedCode(ReflectionReason)]
+    [RequiresDynamicCode(ReflectionReason)]
+    private static JsonElement? Properties(object message)
+    {
+        s_propertyOptions ??= new JsonSerializerOptions
+        {
+            ReferenceHandler = ReferenceHandler.IgnoreCycles,
+            MaxDepth = 32,
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+            Converters = { new JsonStringEnumConverter() },
+        };
+        return Json(JsonSerializer.SerializeToUtf8Bytes(message, message.GetType(), s_propertyOptions));
+    }
 
     private static JsonElement? AkkaWire(ExtendedActorSystem system, object message)
     {
@@ -122,12 +168,16 @@ internal static class PayloadRenderer
         var bytes = serializer.ToBinary(message);
         if (Json(bytes) is { } json) return json;
         if (bytes.Length > MaxBytes) return null;
-        return JsonSerializer.SerializeToElement(new
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
         {
-            serializer = serializer.GetType().FullName,
-            bytes = bytes.Length,
-            base64 = Convert.ToBase64String(bytes),
-        });
+            writer.WriteStartObject();
+            writer.WriteString("serializer", serializer.GetType().FullName);
+            writer.WriteNumber("bytes", bytes.Length);
+            writer.WriteString("base64", Convert.ToBase64String(bytes));
+            writer.WriteEndObject();
+        }
+        return Json(buffer.ToArray());
     }
 
     // ---- protobuf, without a reference to Google.Protobuf ----
@@ -137,6 +187,7 @@ internal static class PayloadRenderer
     /// string, enums by their proto name, well-known types as their JSON form.
     /// Found by reflection, so the plugin carries no protobuf dependency.
     /// </summary>
+    [RequiresUnreferencedCode(ReflectionReason)]
     private static JsonElement? Protobuf(object message)
     {
         var imessage = message.GetType().GetInterface("Google.Protobuf.IMessage");
@@ -152,6 +203,7 @@ internal static class PayloadRenderer
 
     // ---- fields ----
 
+    [RequiresUnreferencedCode(ReflectionReason)]
     private static IEnumerable<FieldInfo> InstanceFields(Type type)
     {
         for (var t = type; t is not null && t != typeof(object); t = t.BaseType)
@@ -161,6 +213,7 @@ internal static class PayloadRenderer
         }
     }
 
+    [RequiresUnreferencedCode(ReflectionReason)]
     private static JsonElement? Fields(object message)
     {
         using var buffer = new MemoryStream();
@@ -171,6 +224,7 @@ internal static class PayloadRenderer
         return buffer.Length <= MaxBytes ? Json(buffer.ToArray()) : null;
     }
 
+    [RequiresUnreferencedCode(ReflectionReason)]
     private static void WriteValue(Utf8JsonWriter w, object? value, int depth, HashSet<object> seen)
     {
         switch (value)
