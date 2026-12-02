@@ -94,7 +94,11 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
 
     /// <inheritdoc />
     public IEnumerable<Kuestenlogik.Bowire.Semantics.Annotation> GetSchemaHints(string serviceId, string methodId) =>
-        TapSchemaHints.For(serviceId, methodId);
+        [
+            .. TapSchemaHints.For(serviceId, methodId),
+            .. TreeMethods.SchemaHints(serviceId, methodId),
+            .. _contributions.Where(c => c.Offers(serviceId)).SelectMany(c => c.SchemaHints(serviceId, methodId)),
+        ];
 
     /// <inheritdoc />
     public Task<List<BowireServiceInfo>> DiscoverAsync(

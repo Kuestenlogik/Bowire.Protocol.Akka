@@ -32,7 +32,7 @@ public sealed class TapSchemaHintsTests
 
     [Theory]
     [InlineData("Tap", "Mailboxes")]
-    [InlineData("Tree", "Children")]
+    [InlineData("Tree", "Other")]
     [InlineData("Lifecycle", "Events")]
     public void Other_Methods_Get_No_Hints(string service, string method)
     {

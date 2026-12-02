@@ -20,13 +20,6 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// through Bowire's MCP adapter, the same calls the workbench makes, under
 /// the same Tell policy.
 /// </summary>
-/// <remarks>
-/// Shares a collection with the other test that maps a Bowire host: Bowire
-/// 2.11's adapter reads the plugins of whichever host in the process mapped
-/// last (Kuestenlogik/Bowire#1089, fixed in 2.12). Drop the collection with
-/// the bump to 2.12.
-/// </remarks>
-[Collection("Bowire host")]
 public sealed class McpToolsTests : IAsyncLifetime
 {
     private const string TapHocon = """
@@ -96,6 +89,30 @@ public sealed class McpToolsTests : IAsyncLifetime
         Assert.Contains("Tap_Types", tools);
         Assert.Contains("Tell_String", tools);   // the typed form; Tap/Tell is a duplex channel
         Assert.Contains("Tap_Ask", tools);
+    }
+
+    [Fact]
+    public async Task The_Streams_Are_Tools_Too()
+    {
+        var tools = (await _client.ListToolsAsync(cancellationToken: Ct)).Select(t => t.Name).ToList();
+
+        Assert.Contains("Tap_MonitorMessages", tools);
+        Assert.Contains("Tap_Throughput", tools);
+        Assert.Contains("Lifecycle_Events", tools);
+        Assert.Contains("Log_Events", tools);
+    }
+
+    [Fact]
+    public async Task A_Stream_Answers_With_A_Sample_Bounded_By_Max_Frames()
+    {
+        // Throughput sends a snapshot every interval whatever happens, so the
+        // sample fills on its own: two frames, cut by the cap.
+        using var sample = JsonDocument.Parse(await Call("Tap_Throughput", new { intervalMs = 100, _maxFrames = 2, _durationMs = 20000 }));
+
+        Assert.Equal(2, sample.RootElement.GetProperty("frameCount").GetInt32());
+        Assert.True(sample.RootElement.GetProperty("truncated").GetBoolean());
+        Assert.False(sample.RootElement.GetProperty("streamEnded").GetBoolean());
+        Assert.Equal(2, sample.RootElement.GetProperty("frames").GetArrayLength());
     }
 
     [Fact]

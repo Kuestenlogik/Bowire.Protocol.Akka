@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Kuestenlogik.Bowire.Models;
+using Kuestenlogik.Bowire.Semantics;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka;
 
@@ -50,6 +51,16 @@ internal static class TreeMethods
         ]);
 
     internal static bool IsTree(string service) => string.Equals(service, ServiceName, StringComparison.Ordinal);
+
+    /// <summary>A <c>Children</c> answer's nodes are the actor tree, so its view mounts on them.</summary>
+    internal static IEnumerable<Annotation> SchemaHints(string serviceId, string methodId)
+    {
+        if (!IsTree(serviceId) || !string.Equals(methodId, ChildrenMethodName, StringComparison.Ordinal)) yield break;
+        yield return new Annotation(
+            new AnnotationKey(serviceId, methodId, AnnotationKey.Wildcard, "$.nodes"),
+            new SemanticTag(ActorTreeExtension.Kind),
+            AnnotationSource.Plugin);
+    }
 
     /// <summary>Path, page size and token from the request body; what is missing or wrong takes the default.</summary>
     internal static (string Path, int PageSize, string? PageToken) ReadRequest(List<string> jsonMessages)

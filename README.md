@@ -32,7 +32,7 @@ actor mailbox ─enqueue─▶ BowireTapMailbox ─▶ BowireAkkaExtension ─fa
 
 - .NET 10
 - Akka.NET ≥ 1.5
-- A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.11.0, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
+- A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.12.0, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
 
 ## Install
 
@@ -146,7 +146,7 @@ A large parent comes a page at a time: `nextPageToken` names the last child on t
 
 In the workbench, the answer comes with the **Actor tree** view: expand an actor to load its children, "show more" for the next page, and with actor telemetry on, the open part of the tree follows starts, stops and restarts live through `Lifecycle/Events`.
 
-A node offers what applies to it, on the row under the pointer: **watch** its messages (`Tap/MonitorMessages` for its path), **watch all** with its descendants, look into its **mailbox** (`Tap/Mailboxes`), and **tell** it a message (`Tap/Tell`) where the host allows it. Watching and the mailbox need a tapped actor. Each opens the method in a new workbench tab with the request filled in; you run it. The actions need Bowire 2.12 or later, which lets a view open a method; on an older workbench the tree shows without them.
+A node offers what applies to it, on the row under the pointer: **watch** its messages (`Tap/MonitorMessages` for its path), **watch all** with its descendants, look into its **mailbox** (`Tap/Mailboxes`), and **tell** it a message (`Tap/Tell`) where the host allows it. Watching and the mailbox need a tapped actor. Each opens the method in a new workbench tab with the request filled in; you run it.
 
 ### Starts, stops, restarts and the exception behind each
 
@@ -280,9 +280,9 @@ The tools are the plugin's own calls, nothing beside them:
 | `Tap_Types` | the message types seen, and whether Tell allows each |
 | `Tell_<Type>`, `Tap_Ask` | send a message, or send and wait for the reply: only when the host's Tell policy allows it, and logged as every tell is |
 
-Without a Tell policy there are no Tell or Ask tools. `Tap/Tell` itself is a channel the client keeps writing into, so it is not a tool. An agent sends through the typed `Tell` forms instead.
+Without a Tell policy there are no Tell or Ask tools. `Tap/Tell` itself is a channel the client keeps writing into, so it is not a tool. An agent sends through the typed `Tell` forms instead, whose tools spell out the fields of their message type, nested messages and enum values included, so an agent sees the shape it has to send.
 
-From Bowire 2.12 on, the streams are tools too: `Tap_MonitorMessages`, `Tap_Throughput`, `Lifecycle_Events` and `Log_Events`. A call returns a sample of the stream, never the stream itself: the messages that arrive until `_maxFrames` or `_durationMs`, or until the stream ends. The adapter's options cap both bounds (by default 200 frames and 30 s).
+The streams are tools too: `Tap_MonitorMessages`, `Tap_Throughput`, `Lifecycle_Events` and `Log_Events`. A call returns a sample of the stream, never the stream itself: the messages that arrive until `_maxFrames` or `_durationMs`, or until the stream ends. The adapter's options cap both bounds (by default 200 frames and 30 s).
 
 ## Who is in the cluster
 
@@ -299,7 +299,7 @@ builder.Services.AddBowireAkkaCluster();
 - **`Cluster/Members`** — every member as this node sees it: address, roles, status (`joining`, `up`, `weakly-up`, `leaving`, `exiting`, `down`, `removed`), whether this node can reach it, and its app version; the leader and the leader of each role. `{ "roles": ["office"] }` narrows it to members with one of the roles.
 - **`Cluster/Events`** — members joining, coming up, leaving, exiting, being downed and removed, becoming unreachable and reachable again, and leader and role leader changes, as they happen. It starts with the current members as events; `{ "initialState": false }` follows changes only.
 
-In the workbench, a `Cluster/Members` answer comes with the **Cluster members** view (#127): a row per node with its status, roles and app version, the node answering, the leader and the role leaders marked, unreachable nodes highlighted. It follows `Cluster/Events` and reads the members again on every change, so it shows the cluster's own state as it moves. The view needs Bowire 2.12; 2.11 mounts views only for coordinates.
+In the workbench, a `Cluster/Members` answer comes with the **Cluster members** view (#127): a row per node with its status, roles and app version, the node answering, the leader and the role leaders marked, unreachable nodes highlighted. It follows `Cluster/Events` and reads the members again on every change, so it shows the cluster's own state as it moves.
 
 The same package adds a `Sharding` service for the entity types this node runs sharding for:
 

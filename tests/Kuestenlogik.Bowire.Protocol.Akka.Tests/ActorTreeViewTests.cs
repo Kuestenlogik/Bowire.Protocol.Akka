@@ -3,7 +3,6 @@
 
 using System.Net;
 using System.Text.Json;
-using Kuestenlogik.Bowire.Semantics.Detectors;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
@@ -11,13 +10,6 @@ using Microsoft.Extensions.Logging;
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
 /// <summary>The actor tree view (#100) as a Bowire host serves it, and the detector that mounts it.</summary>
-/// <remarks>
-/// Not side by side with <see cref="McpToolsTests"/>, the other class that maps
-/// a host: Bowire 2.11's MCP adapter reads the plugins of whichever host in the
-/// process mapped last (https://github.com/Kuestenlogik/Bowire/issues/1089,
-/// fixed in 2.12). Drop the collection with the bump to 2.12.
-/// </remarks>
-[Collection("Bowire host")]
 public sealed class ActorTreeViewTests : IAsyncLifetime
 {
     private WebApplication _app = null!;
@@ -65,16 +57,17 @@ public sealed class ActorTreeViewTests : IAsyncLifetime
     }
 
     [Fact]
-    public void The_Detector_Marks_A_Children_Answer_And_Nothing_Else()
+    public async Task The_Plugin_Says_A_Children_Answers_Nodes_Are_The_Tree()
     {
-        var detector = new ActorTreeDetector();
-        using var page = JsonDocument.Parse("""{ "parent": { "path": "/user" }, "nodes": [] }""");
-        var hit = Assert.Single(detector.Detect(new DetectionContext("Tree", "Children", "*", page.RootElement)));
-        Assert.Equal("$.nodes", hit.Key.JsonPath);
-        Assert.Equal(ActorTreeExtension.Kind, hit.Semantic.Kind);
+        // The plugin's schema hints, as the host resolves them for the method
+        // before it was ever called (Bowire 2.12).
+        using var json = JsonDocument.Parse(await _http.GetStringAsync(
+            new Uri("/bowire/api/semantics/effective?service=Tree&method=Children", UriKind.Relative), Ct));
+        var hint = Assert.Single(json.RootElement.GetProperty("annotations").EnumerateArray(),
+            a => a.GetProperty("semantic").GetString() == ActorTreeExtension.Kind);
+        Assert.Equal("$.nodes", hint.GetProperty("jsonPath").GetString());
+        Assert.Equal("plugin", hint.GetProperty("source").GetString());
 
-        Assert.Empty(detector.Detect(new DetectionContext("Other", "Children", "*", page.RootElement)));
-        using var other = JsonDocument.Parse("""{ "items": [] }""");
-        Assert.Empty(detector.Detect(new DetectionContext("Tree", "Children", "*", other.RootElement)));
+        Assert.DoesNotContain(new BowireAkkaProtocol().GetSchemaHints("Tree", "Other"), a => a.Semantic.Kind == ActorTreeExtension.Kind);
     }
 }

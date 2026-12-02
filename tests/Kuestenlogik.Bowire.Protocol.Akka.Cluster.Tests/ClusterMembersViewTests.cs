@@ -3,7 +3,6 @@
 
 using System.Net;
 using System.Text.Json;
-using Kuestenlogik.Bowire.Semantics.Detectors;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,6 +24,7 @@ public sealed class ClusterMembersViewTests : IAsyncLifetime
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
+        builder.Services.AddBowireAkkaCluster();
         builder.Services.AddBowire();
         _app = builder.Build();
         _app.MapBowire("bowire");
@@ -58,18 +58,18 @@ public sealed class ClusterMembersViewTests : IAsyncLifetime
     }
 
     [Fact]
-    public void The_Detector_Marks_A_Members_Answer_And_Nothing_Else()
+    public async Task The_Plugin_Says_A_Members_Answers_Members_Are_The_View()
     {
-        var detector = new ClusterMembersDetector();
-        using var state = JsonDocument.Parse("""{ "self": "akka.tcp://Quay@10.0.0.5:4053", "members": [] }""");
-        var hit = Assert.Single(detector.Detect(new DetectionContext("Cluster", "Members", "*", state.RootElement)));
-        Assert.Equal("$.members", hit.Key.JsonPath);
-        Assert.Equal(ClusterMembersExtension.Kind, hit.Semantic.Kind);
+        // The cluster services' schema hints reach the host through the
+        // plugin, before the method was ever called (Bowire 2.12).
+        using var json = JsonDocument.Parse(await _http.GetStringAsync(
+            new Uri("/bowire/api/semantics/effective?service=Cluster&method=Members", UriKind.Relative), Ct));
+        var hint = Assert.Single(json.RootElement.GetProperty("annotations").EnumerateArray(),
+            a => a.GetProperty("semantic").GetString() == ClusterMembersExtension.Kind);
+        Assert.Equal("$.members", hint.GetProperty("jsonPath").GetString());
 
-        Assert.Empty(detector.Detect(new DetectionContext("Cluster", "SeedNodes", "*", state.RootElement)));
-        Assert.Empty(detector.Detect(new DetectionContext("Tree", "Members", "*", state.RootElement)));
-        // The answer of a host without a cluster: no members to show.
-        using var unavailable = JsonDocument.Parse("""{ "reason": "not a cluster" }""");
-        Assert.Empty(detector.Detect(new DetectionContext("Cluster", "Members", "*", unavailable.RootElement)));
+        var services = new BowireAkkaClusterServices();
+        Assert.Empty(services.SchemaHints("Cluster", "Events"));
+        Assert.Empty(services.SchemaHints("Tree", "Members"));
     }
 }

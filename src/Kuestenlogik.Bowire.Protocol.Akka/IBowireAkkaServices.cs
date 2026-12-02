@@ -3,6 +3,7 @@
 
 using Akka.Actor;
 using Kuestenlogik.Bowire.Models;
+using Kuestenlogik.Bowire.Semantics;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka;
 
@@ -26,4 +27,11 @@ public interface IBowireAkkaServices
 
     /// <summary>A server-streaming call of one of its methods; nothing for a method that does not stream.</summary>
     IAsyncEnumerable<string> StreamAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct);
+
+    /// <summary>
+    /// What the fields of one of its methods' answers mean, said to Bowire as
+    /// the plugin's schema hints: a view that mounts on an answer, say. None
+    /// by default.
+    /// </summary>
+    IEnumerable<Annotation> SchemaHints(string service, string method) => [];
 }

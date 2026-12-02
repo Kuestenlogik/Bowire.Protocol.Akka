@@ -3,6 +3,7 @@
 
 using Akka.Actor;
 using Kuestenlogik.Bowire.Models;
+using Kuestenlogik.Bowire.Semantics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -33,6 +34,17 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
     public bool Offers(string service) => ClusterMethods.IsCluster(service) || ShardingMethods.IsSharding(service) || PubSubMethods.IsPubSub(service)
         || DistributedDataMethods.IsDistributedData(service)
         || SingletonMethods.IsSingletons(service) || SplitBrainMethods.IsSplitBrain(service);
+
+    /// <inheritdoc />
+    /// <remarks>A <c>Cluster/Members</c> answer's members, so the members view (#127) mounts on them.</remarks>
+    public IEnumerable<Annotation> SchemaHints(string service, string method)
+    {
+        if (!ClusterMethods.IsCluster(service) || !string.Equals(method, ClusterMethods.MembersMethodName, StringComparison.Ordinal)) yield break;
+        yield return new Annotation(
+            new AnnotationKey(service, method, AnnotationKey.Wildcard, "$.members"),
+            new SemanticTag(ClusterMembersExtension.Kind),
+            AnnotationSource.Plugin);
+    }
 
     /// <inheritdoc />
     public Task<InvokeResult> InvokeAsync(ActorSystem system, string service, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)

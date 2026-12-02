@@ -7,8 +7,8 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Cluster;
 
 /// <summary>
 /// The cluster's members as a workbench view (#127): mounts on a
-/// <c>Cluster/Members</c> answer, whose members <see cref="ClusterMembersDetector"/>
-/// marks as <see cref="Kind"/>, and follows <c>Cluster/Events</c>.
+/// <c>Cluster/Members</c> answer, whose members the plugin's schema hints
+/// mark as <see cref="Kind"/>, and follows <c>Cluster/Events</c>.
 /// </summary>
 [BowireExtension]
 public sealed class ClusterMembersExtension : IBowireUiExtension
