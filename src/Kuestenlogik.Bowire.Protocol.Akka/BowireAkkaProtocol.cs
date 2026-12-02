@@ -206,6 +206,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             SerializationMethods.Service(Id),
             RouterMethods.Service(Id),
             DispatcherMethods.Service(Id),
+            SchedulerMethods.Service(Id),
         ];
         if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)));
         foreach (var contribution in _contributions) services.AddRange(contribution.Services(_system, Id));
@@ -233,6 +234,11 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             && string.Equals(method, RouterMethods.ListMethodName, StringComparison.Ordinal)
             && _system is ExtendedActorSystem routed)
             return Task.FromResult(RouterMethods.ListResult(routed, BowireAkkaExtensionProvider.Instance.Apply(routed).Tree, jsonMessages));
+
+        if (SchedulerMethods.IsScheduler(service)
+            && string.Equals(method, SchedulerMethods.ScheduledMethodName, StringComparison.Ordinal)
+            && _system is not null)
+            return Task.FromResult(SchedulerMethods.Scheduled(_system, jsonMessages));
 
         if (DispatcherMethods.IsDispatchers(service)
             && string.Equals(method, DispatcherMethods.ListMethodName, StringComparison.Ordinal)

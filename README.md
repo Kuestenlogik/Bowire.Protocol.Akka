@@ -170,6 +170,22 @@ The counts come from the tap, so a routee is counted when its mailbox is the tap
 
 Every dispatcher on the .NET thread pool shares its threads, so busy and idle are reported once, for the process. Akka does not expose a dedicated thread's state; there, the actors with messages waiting tell how busy the dispatcher is. Each answer reads the actor hierarchy as it is, and nothing is kept between them (#108).
 
+### Messages scheduled to be sent
+
+Akka's scheduler keeps what it scheduled to itself, so seeing it takes an opt-in, as the tap mailbox does. Make Bowire's scheduler the system's:
+
+```hocon
+akka.scheduler.implementation = "Kuestenlogik.Bowire.Protocol.Akka.BowireScheduler, Kuestenlogik.Bowire.Protocol.Akka"
+```
+
+It hands every call to Akka's own scheduler, built from the same configuration, and keeps a record of each scheduled tell. `Scheduler/Scheduled` lists those still to be sent, in the order they were scheduled: recipient, message type and text, when it was scheduled, when it is due, how often it repeats and how often it fired. An actor timer (`IWithTimers`) shows as Akka's timer message, its text naming the timer's key. Filter by recipient and type as the tap does; a long list comes a page at a time:
+
+```json
+{ "paths": ["/user/dock-*"], "messageTypes": ["PortCall"], "pageSize": 100, "pageToken": "" }
+```
+
+A one-off leaves the list once it fired or was cancelled, a repeating one once it was cancelled. Scheduled actions carry no message and are not listed. The records are bounded by `bowire.akka.scheduler.max-entries` (default 10000); past it a tell is scheduled as always and counted in `notRecorded`. Without the opt-in the method answers `not-configured` with what to set (#108).
+
 ### The actor tree
 
 `Tree/Children` lists an actor's children in name order: each with its type, how many children it has, the messages waiting in its mailbox, its restarts (with actor telemetry on), and whether it is tapped and whether Tell may reach it. It sees every actor, tapped or not, read through Akka's public API. Ask for `/` to get the two guardians, `/user` (the default) or any actor's path:
