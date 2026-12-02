@@ -34,6 +34,8 @@
     <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Cluster" />
     <!-- The persistence package renders events like the tap and watches recovery through it (#106). -->
     <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Persistence" />
+    <!-- The streams package walks the actor tree for materializers and islands (#107). -->
+    <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Streams" />
   </ItemGroup>
 
 </Project>

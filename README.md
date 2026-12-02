@@ -440,6 +440,20 @@ bowire.akka.persistence {
 
 A method whose read journal is not named, or does not offer the query, answers `not-configured` and says why.
 
+## Running streams (Akka.Streams)
+
+For a host that runs Akka.Streams, the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Streams`** adds a `Streams` service:
+
+```bash
+dotnet add package Kuestenlogik.Bowire.Protocol.Akka.Streams
+```
+
+```csharp
+builder.Services.AddBowireAkkaStreams();
+```
+
+- **`Streams/Islands`** — every async island of every running materialized stream, a page at a time in path order: the stream it belongs to (`harbor-0`: the materializer's name prefix and the stream's number), its number within the stream, and its **backlog**, the boundary events from its neighbours waiting in its mailbox. A growing backlog in front of an island means it is the slow one. `stream` narrows it to one stream, or to every stream of a materializer by its name prefix. Nothing has to change in the host: islands are actors, found in the actor tree.
+
 ## Standalone: attach the bowire CLI to a running cluster
 
 Everything above runs embedded — the workbench inside the host. To watch a cluster from the standalone `bowire` CLI instead, add the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Remote`** (it brings Akka.Cluster.Tools; embedded-only users don't need it).
