@@ -182,10 +182,17 @@
         }
 
         // A page's rows, and "show more" where the actor has further children.
+        // An actor without any says so (#135): it may have none, or they
+        // stopped since its count was read.
         function append(target, path, page) {
             var more = target.querySelector(':scope > .akka-tree-more');
             if (more) more.remove();
-            (page.nodes || []).forEach(function (n) { target.appendChild(renderRow(n)); });
+            var rows = page.nodes || [];
+            if (rows.length === 0 && !page.nextPageToken && !target.querySelector(':scope > .akka-tree-node')) {
+                target.appendChild(el('li', 'akka-tree-empty', 'No children.'));
+                return;
+            }
+            rows.forEach(function (n) { target.appendChild(renderRow(n)); });
             if (page.nextPageToken) {
                 var li = el('li', 'akka-tree-more');
                 var button = el('button', 'akka-tree-more-button', 'Show more');
