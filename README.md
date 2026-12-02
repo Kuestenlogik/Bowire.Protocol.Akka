@@ -453,6 +453,13 @@ builder.Services.AddBowireAkkaStreams();
 ```
 
 - **`Streams/Islands`** — every async island of every running materialized stream, a page at a time in path order: the stream it belongs to (`harbor-0`: the materializer's name prefix and the stream's number), its number within the stream, and its **backlog**, the boundary events from its neighbours waiting in its mailbox. A growing backlog in front of an island means it is the slow one. `stream` narrows it to one stream, or to every stream of a materializer by its name prefix. Nothing has to change in the host: islands are actors, found in the actor tree.
+- **`Streams/Stages`** — the stages of one island (`island`: a path as `Islands` gives it), each with its name and type, and every connection between them with its state:
+  - `waiting-on-demand`: downstream has not asked for the next element, so upstream is backpressured;
+  - `waiting-on-input`: downstream asked and upstream has not delivered;
+  - `pulling` / `pushing`: a request or an element is on its way;
+  - `closed` / `failed`.
+
+  A connection without a `from` or a `to` crosses the island's boundary. A stage's name is the path of every `Named` around it (`plus-one-select`). Akka.NET keeps this state in private fields its island actor alone may touch, so the snapshot is taken inside the island, by a message that runs the way a stage's async callback does; it only reads. An island held up inside a stage cannot answer, and after `bowire.akka.streams.answer-timeout` (default 5 s) the call says so, which already tells where it is stuck. Should a later Akka.NET keep the state elsewhere, the call says it is not available; the islands are still listed.
 
 ## Standalone: attach the bowire CLI to a running cluster
 
