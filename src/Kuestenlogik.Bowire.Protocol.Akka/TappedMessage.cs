@@ -72,6 +72,25 @@ public sealed record TappedMessage(
     /// <summary>How long its actor took to handle it, from dequeue to the mailbox asking for the next; on a processed event.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? ProcessingMs { get; init; }
+
+    /// <summary>
+    /// <see cref="TapDirections.Sent"/> for a message leaving this node for an
+    /// actor on another (#130), seen as Akka.Remote takes it: the recipient is
+    /// the actor on the other node. Null for a message enqueued here.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Direction { get; init; }
+
+    /// <summary>The node a message came from, when its sender lives on another node (#130); null for a local sender.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SenderNode { get; init; }
+}
+
+/// <summary>Which way a tapped message goes, as <see cref="TappedMessage.Direction"/> names it (#130).</summary>
+public static class TapDirections
+{
+    /// <summary>Leaving this node for an actor on another.</summary>
+    public const string Sent = "sent";
 }
 
 /// <summary>Where in its life a tapped message is, as <see cref="TappedMessage.Stage"/> names it (#103).</summary>

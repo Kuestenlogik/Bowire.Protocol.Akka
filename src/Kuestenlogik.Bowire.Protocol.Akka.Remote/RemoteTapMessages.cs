@@ -34,7 +34,12 @@ public sealed record RemoteTapUnsubscribe(string SubscriptionId);
 public sealed record RemoteTapAlive(string SubscriptionId);
 
 /// <summary>One tapped message, as it crosses the wire.</summary>
-/// <remarks>The structured payload travels as JSON text; the receiving side parses it back.</remarks>
+/// <remarks>
+/// The structured payload travels as JSON text; the receiving side parses it
+/// back. <paramref name="Direction"/> and <paramref name="SenderNode"/> are the
+/// tap's own (#130): a message leaving the node, and the node an arriving
+/// message came from.
+/// </remarks>
 public sealed record RemoteTapped(
     string SubscriptionId,
     string Recipient,
@@ -43,7 +48,9 @@ public sealed record RemoteTapped(
     string Payload,
     DateTime Timestamp,
     bool IsDeadLetter,
-    string? PayloadJson);
+    string? PayloadJson,
+    string? Direction = null,
+    string? SenderNode = null);
 
 // ---- #117: every method of the host's plugin over the relay ----
 

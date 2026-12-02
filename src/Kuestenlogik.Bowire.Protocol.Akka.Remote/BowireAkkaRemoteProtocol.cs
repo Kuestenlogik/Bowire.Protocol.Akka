@@ -225,6 +225,7 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
 
         using var renew = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _ = RenewAsync(connection.Client, send, receiver, renew.Token);
+        var transits = new TransitPairing();
         try
         {
             await foreach (var item in inbox.Reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -234,9 +235,16 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
                     case RemoteNodeTapped t:
                         var m = t.Tapped;
                         var frame = JsonSerializer.SerializeToNode(new TappedMessage(
-                            m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp, m.IsDeadLetter, Parse(m.PayloadJson)))!.AsObject();
+                            m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp, m.IsDeadLetter, Parse(m.PayloadJson))
+                        {
+                            Direction = m.Direction,
+                            SenderNode = m.SenderNode,
+                        })!.AsObject();
                         frame["node"] = t.Node;
                         yield return frame.ToJsonString();
+                        // #130 — the send on one node and the arrival on
+                        // another, once both are in.
+                        if (transits.Observe(t.Node, m) is { } transit) yield return transit.ToJsonString();
                         break;
                     case NodeStatus status when nodeEvents:
                         yield return new System.Text.Json.Nodes.JsonObject

@@ -251,7 +251,7 @@ public static class BowireRemoteTap
             {
                 var m = t.Message;
                 var tapped = new RemoteTapped(_id, m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp,
-                    m.IsDeadLetter, m.PayloadJson?.GetRawText());
+                    m.IsDeadLetter, m.PayloadJson?.GetRawText(), m.Direction, m.SenderNode);
                 _client.Tell(_node is null ? tapped : new RemoteNodeTapped(_node, tapped));
                 _lastSent = DateTime.UtcNow;
             });

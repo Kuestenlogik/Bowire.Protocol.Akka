@@ -428,6 +428,14 @@ public sealed class BowireAkkaExtension : IExtension
         var counters = _counters;
         if (subscribers.Length == 0 && counters.Length == 0) return;
         var msg = envelope.Message;
+        if (msg is not null && RemoteSend.IsSend(msg))
+        {
+            // #130 — Akka.Remote's envelope of an outgoing message: shown once,
+            // at its first hop, as the message it carries; not counted as the
+            // remoting actors' own traffic.
+            if (subscribers.Length > 0) PublishSend(recipient, msg);
+            return;
+        }
         var type = msg?.GetType().FullName ?? "<null>";
         RecordType(type);
         foreach (var counter in counters)
@@ -438,6 +446,7 @@ public sealed class BowireAkkaExtension : IExtension
 
         // A sender under /temp is an ask waiting for its reply (#104).
         var correlation = AskRoles.CorrelationOf(envelope.Sender);
+        var senderAddress = envelope.Sender?.Path?.Address;
         FanOut(subscribers, new TappedMessage(
             Recipient: recipient,
             Sender: envelope.Sender?.Path?.ToString() ?? "<deadLetters>",
@@ -447,7 +456,42 @@ public sealed class BowireAkkaExtension : IExtension
         {
             CorrelationId = correlation,
             Role = correlation is null ? null : AskRoles.Ask,
+            // A sender with a host lives on another node (#130).
+            SenderNode = senderAddress is { HasGlobalScope: true } ? senderAddress.ToString() : null,
         }, msg);
+    }
+
+    // #130 — the message inside Akka.Remote's Send, with the full addresses of
+    // both ends, so the node it arrives on can be tied to it.
+    private void PublishSend(string hop, object send)
+    {
+        if (!RemoteSend.TryRead(send, hop, out var message, out var recipient, out var sender)) return;
+        var subscribers = _subscribers;
+        if (subscribers.Length == 0) return;
+        var self = System.Provider.DefaultAddress;
+        var to = recipient!.Path.ToStringWithAddress(self);
+        // A message sent through an ActorSelection travels to the other
+        // node's root with the path to look up there: the recipient is that
+        // path, the message the one inside.
+        if (message is ActorSelectionMessage selection)
+        {
+            to = to.TrimEnd('/') + "/" + string.Join('/', selection.Elements.Select(e => e.ToString()));
+            message = selection.Message;
+        }
+        var from = sender is null || sender.IsNobody() ? "<deadLetters>" : sender.Path.ToStringWithAddress(self);
+        // Akka's own traffic between the nodes (heartbeats, gossip): one
+        // system actor to another, not what anybody taps for.
+        if (Patterns.WithoutAddress(to).StartsWith("/system/", StringComparison.Ordinal)
+            && Patterns.WithoutAddress(from).StartsWith("/system/", StringComparison.Ordinal)) return;
+        FanOut(subscribers, new TappedMessage(
+            Recipient: to,
+            Sender: from,
+            MessageType: message?.GetType().FullName ?? "<null>",
+            Payload: message?.ToString() ?? string.Empty,
+            Timestamp: DateTime.UtcNow)
+        {
+            Direction = TapDirections.Sent,
+        }, message);
     }
 
     private void FanOut(Subscriber[] subscribers, TappedMessage msg, object? original)
