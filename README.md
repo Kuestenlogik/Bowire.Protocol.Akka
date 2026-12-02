@@ -144,6 +144,32 @@ Inside one process Akka never serializes, so a message type that cannot cross th
 
 Each type in the report has its serializer, whether the host bound it on purpose (another serializer than the one `System.Object` falls back to, or a binding for the type or a base class), how many messages were seen and sampled, failures with the last error, and the average and largest size. `findings` flags a type that `fails`, uses the `default-serializer`, comes near the remote transport's `akka.remote.dot-netty.tcp.maximum-frame-size` (`near-frame-size`, from `nearPercent` of it) or is above it (`exceeds-frame-size`); the report names the frame size when the host configures remoting. Messages leaving the node are sampled as they go out when the remoting dispatcher is on the tap mailbox. Serializing happens on the stream's own task, never in the sender's `Tell`; while no report is open nothing is sampled (#118).
 
+### Routers and how they spread their messages
+
+`Routers/List` lists the router actors in path order, each with its router type, whether it is a `pool` (its routees are its children) or a `group` (it sends to actors by path), how many routees it has and whether a resizer changes that. It looks under `/user` by default, or under any actor's `path`; a long list comes a page at a time, `nextPageToken` naming the last router on the page:
+
+```json
+{ "path": "/user", "pageSize": 100, "pageToken": "" }
+```
+
+`Routers/Routees` (a stream) follows one router: every interval, the routees it names now, each with the messages it got in the interval and since the stream opened, and the messages waiting in its mailbox. A round-robin pool shows even counts; a consistent-hashing one shows where the hashes fall.
+
+```json
+{ "path": "/user/workers", "intervalMs": 2000 }
+```
+
+The counts come from the tap, so a routee is counted when its mailbox is the tap (for a pool, the routee props' mailbox); an untapped routee is listed with `tapped: false` and no counts. As with throughput, nothing is counted while no stream is open (#108).
+
+### Dispatchers and their threads
+
+`Dispatchers/List` lists the dispatchers actors run on, in id order: the executor its configuration names, whose threads it runs on (`dotnet-thread-pool`, `dedicated` for a fork-join executor or a pinned dispatcher, with how many, or `synchronization-context`), its throughput, how many actors run on it, how many of those have messages waiting and how many messages wait. `Dispatchers/Load` (a stream) samples the same every interval, for all dispatchers or the `ids` asked for, together with the .NET thread pool: its threads, how many are busy and idle, the work items queued for it and those completed in the interval:
+
+```json
+{ "intervalMs": 2000, "ids": ["akka.actor.default-dispatcher"] }
+```
+
+Every dispatcher on the .NET thread pool shares its threads, so busy and idle are reported once, for the process. Akka does not expose a dedicated thread's state; there, the actors with messages waiting tell how busy the dispatcher is. Each answer reads the actor hierarchy as it is, and nothing is kept between them (#108).
+
 ### The actor tree
 
 `Tree/Children` lists an actor's children in name order: each with its type, how many children it has, the messages waiting in its mailbox, its restarts (with actor telemetry on), and whether it is tapped and whether Tell may reach it. It sees every actor, tapped or not, read through Akka's public API. Ask for `/` to get the two guardians, `/user` (the default) or any actor's path:

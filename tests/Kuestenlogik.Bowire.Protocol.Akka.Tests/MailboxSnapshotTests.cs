@@ -42,11 +42,15 @@ public sealed class MailboxSnapshotTests
     [Fact]
     public async Task The_Head_Shows_What_Waits_And_The_Actor_Still_Gets_All_Of_It_In_Order()
     {
+        // Declared first, so it is disposed after the system: a held actor may still wait on it.
+        using var gate = new ManualResetEventSlim(false);
         var (system, ext) = Start("mb-order");
         using var _ = system;
-        using var gate = new ManualResetEventSlim(false);
         var gated = new Gated(gate, expected: 10);
         var actor = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "gated");
+        // Up first: Tells to an actor not yet started are moved to its mailbox
+        // while the first may already run.
+        await Up(actor);
 
         for (var i = 0; i < 10; i++) actor.Tell(i);
 
@@ -100,13 +104,15 @@ public sealed class MailboxSnapshotTests
     [Fact]
     public async Task The_Filters_Narrow_By_Path_And_Leave_Out_Empty_Mailboxes()
     {
+        // Declared first, so it is disposed after the system: a held actor may still wait on it.
+        using var gate = new ManualResetEventSlim(false);
         var (system, ext) = Start("mb-filter");
         using var _ = system;
-        using var gate = new ManualResetEventSlim(false);
         var gated = new Gated(gate, expected: 2);
         var busy = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "dock-busy");
         var idle = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "dock-idle");
         var master = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "harbor-master");
+        await Up(busy);
         busy.Tell(1); busy.Tell(2);
         await gated.Started.Task.WaitAsync(Ct);
         await Up(idle);

@@ -204,6 +204,8 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             LifecycleMethods.Service(Id),
             LogMethods.Service(Id, _system.EventStream.LogLevel),
             SerializationMethods.Service(Id),
+            RouterMethods.Service(Id),
+            DispatcherMethods.Service(Id),
         ];
         if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)));
         foreach (var contribution in _contributions) services.AddRange(contribution.Services(_system, Id));
@@ -226,6 +228,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             && string.Equals(method, TreeMethods.ChildrenMethodName, StringComparison.Ordinal)
             && _system is ExtendedActorSystem treed)
             return Task.FromResult(TreeMethods.Children(BowireAkkaExtensionProvider.Instance.Apply(treed).Tree, jsonMessages));
+
+        if (RouterMethods.IsRouters(service)
+            && string.Equals(method, RouterMethods.ListMethodName, StringComparison.Ordinal)
+            && _system is ExtendedActorSystem routed)
+            return Task.FromResult(RouterMethods.ListResult(routed, BowireAkkaExtensionProvider.Instance.Apply(routed).Tree, jsonMessages));
+
+        if (DispatcherMethods.IsDispatchers(service)
+            && string.Equals(method, DispatcherMethods.ListMethodName, StringComparison.Ordinal)
+            && _system is ExtendedActorSystem dispatched)
+            return Task.FromResult(DispatcherMethods.ListResult(dispatched, jsonMessages));
 
         if (LifecycleMethods.IsLifecycle(service)
             && string.Equals(method, LifecycleMethods.RestartsMethodName, StringComparison.Ordinal)
@@ -318,6 +330,26 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         {
             if (!string.Equals(method, SerializationMethods.ReportMethodName, StringComparison.Ordinal)) yield break;
             await foreach (var report in SerializationMethods.ReportAsync(ext, extension, jsonMessages, ct).ConfigureAwait(false))
+            {
+                yield return report;
+            }
+            yield break;
+        }
+
+        if (DispatcherMethods.IsDispatchers(service))
+        {
+            if (!string.Equals(method, DispatcherMethods.LoadMethodName, StringComparison.Ordinal)) yield break;
+            await foreach (var sample in DispatcherMethods.LoadAsync(ext, jsonMessages, ct).ConfigureAwait(false))
+            {
+                yield return sample;
+            }
+            yield break;
+        }
+
+        if (RouterMethods.IsRouters(service))
+        {
+            if (!string.Equals(method, RouterMethods.RouteesMethodName, StringComparison.Ordinal)) yield break;
+            await foreach (var report in RouterMethods.RouteesAsync(ext, extension, jsonMessages, ct).ConfigureAwait(false))
             {
                 yield return report;
             }

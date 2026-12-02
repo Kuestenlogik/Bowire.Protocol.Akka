@@ -85,8 +85,24 @@ public sealed class ActorTree
         return new ActorTreePage(Node(parent), [.. children.Select(Node)], more ? children[^1].Path.Name : null);
     }
 
+    /// <summary>
+    /// The actor and everything below it, parents before their children. A
+    /// child that starts or stops during the walk may be in it or not.
+    /// </summary>
+    internal static IEnumerable<ActorRefWithCell> Subtree(ActorRefWithCell from)
+    {
+        var pending = new Stack<ActorRefWithCell>();
+        pending.Push(from);
+        while (pending.Count > 0)
+        {
+            var actor = pending.Pop();
+            yield return actor;
+            foreach (var child in actor.Children.OfType<ActorRefWithCell>()) pending.Push(child);
+        }
+    }
+
     /// <summary>The actor at a local path, or null; wildcards, <c>..</c> and other systems' addresses are none.</summary>
-    private ActorRefWithCell? Resolve(string? path)
+    internal ActorRefWithCell? Resolve(string? path)
     {
         var root = _system.Provider.RootGuardian as ActorRefWithCell;
         if (string.IsNullOrWhiteSpace(path) || path.Trim() == "/") return root;
