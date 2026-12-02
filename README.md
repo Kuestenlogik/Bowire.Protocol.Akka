@@ -329,7 +329,7 @@ The same package adds a `Sharding` service for the entity types this node runs s
 
 And a `PubSub` service for Distributed PubSub, the cluster's message bus:
 
-- **`PubSub/Topics`** — the topics across the cluster, with how many subscribers each has.
+- **`PubSub/Topics`** — the topics across the cluster, with how many subscribers each has, in all and on each node (`nodes`). Every member's mediator is asked for the topics and subscribers on its own node, so a topic shows from any node without waiting for gossip; an unreachable member is not asked, and one that does not answer in time is listed without a count (#129).
 - **`PubSub/Subscribe`** — follow a topic from the workbench: every message published to it from now on, with its type and its payload as JSON. `{ "topic": "harbor-news", "group": "bowire" }` subscribes in a group.
 - **`PubSub/Publish`** — publish a message to a topic, under the Tell policy: a topic is allowed by its mediator path, `/system/distributedPubSubMediator/<topic>`, beside the message type.
 

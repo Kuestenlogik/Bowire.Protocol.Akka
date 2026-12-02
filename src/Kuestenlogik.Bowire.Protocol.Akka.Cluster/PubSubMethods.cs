@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Akka.Actor;
+using Akka.Cluster;
 using Akka.Cluster.Tools.PublishSubscribe;
 using Kuestenlogik.Bowire.Models;
 
@@ -46,7 +47,7 @@ internal static class PubSubMethods
                 OutputType: new BowireMessageInfo("Topics", $"{ServiceName}.Topics", []),
                 MethodType: "Unary")
             {
-                Summary = "The topics of Distributed PubSub across the cluster, with how many subscribers each has.",
+                Summary = "The topics of Distributed PubSub across the cluster, with how many subscribers each has: in all, and on each node, as that node's mediator counts them. A node that does not answer is listed without a count.",
             },
             new BowireMethodInfo(
                 Name: SubscribeMethodName,
@@ -87,22 +88,62 @@ internal static class PubSubMethods
     internal static async Task<InvokeResult> TopicsAsync(ActorSystem system, CancellationToken ct)
     {
         if (!ClusterMethods.RunsCluster(system)) return Refused(BowireStreamErrorKinds.NotConfigured, ClusterMethods.UnavailableReason);
-        var mediator = DistributedPubSub.Get(system).Mediator;
-        var current = await mediator.Ask<CurrentTopics>(GetTopics.Instance, AskTimeout, ct).ConfigureAwait(false);
-        var topics = new List<TopicInfo>();
-        foreach (var topic in current.Topics.Order(StringComparer.Ordinal))
-        {
-            // CountSubscribers is in the mediator's Internal namespace but a
-            // public message it answers: the subscribers the mediator knows of
-            // across the cluster.
-            var count = await mediator.Ask<int>(new global::Akka.Cluster.Tools.PublishSubscribe.Internal.CountSubscribers(topic), AskTimeout, ct).ConfigureAwait(false);
-            topics.Add(new TopicInfo(topic, count));
-        }
+        // #129 / #133 — a mediator counts the subscribers registered on its
+        // own node (CountSubscribers), so every member's mediator is asked:
+        // the topics it knows and its subscribers to each. Unreachable
+        // members are not asked; one that does not answer in time is listed
+        // without a count.
+        var state = global::Akka.Cluster.Cluster.Get(system).State;
+        var unreachable = state.Unreachable.Select(m => m.Address).ToHashSet();
+        var nodes = state.Members
+            .Where(m => m.Status is MemberStatus.Up or MemberStatus.WeaklyUp or MemberStatus.Leaving && !unreachable.Contains(m.Address))
+            .Select(m => m.Address)
+            .OrderBy(a => a.ToString(), StringComparer.Ordinal)
+            .ToList();
+        var answers = await Task.WhenAll(nodes.Select(a => NodeTopicsAsync(system, a, ct))).ConfigureAwait(false);
+
+        var topics = answers.SelectMany(n => n.Counts?.Keys ?? Enumerable.Empty<string>())
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(topic =>
+            {
+                List<NodeSubscribers> perNode = [.. answers.Select(n => new NodeSubscribers(n.Address,
+                    n.Counts is null ? null : n.Counts.TryGetValue(topic, out var c) ? c : 0))];
+                return new TopicInfo(topic, perNode.Sum(n => n.Subscribers ?? 0), perNode);
+            })
+            .ToList();
         return new InvokeResult(
             Response: JsonSerializer.Serialize(topics, PubSubJson.Default.ListTopicInfo),
             DurationMs: 0,
             Status: "OK",
-            Metadata: new Dictionary<string, string>(StringComparer.Ordinal) { ["topics"] = topics.Count.ToString(CultureInfo.InvariantCulture) });
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["topics"] = topics.Count.ToString(CultureInfo.InvariantCulture),
+                ["nodes"] = nodes.Count.ToString(CultureInfo.InvariantCulture),
+                ["unanswered"] = answers.Count(n => n.Counts is null).ToString(CultureInfo.InvariantCulture),
+            });
+    }
+
+    // One node's mediator: its topics and its own subscribers to each, or
+    // no counts when it does not answer in time.
+    private static async Task<(string Address, Dictionary<string, int>? Counts)> NodeTopicsAsync(ActorSystem system, Address node, CancellationToken ct)
+    {
+        var mediator = system.ActorSelection(new RootActorPath(node) / "system" / "distributedPubSubMediator");
+        try
+        {
+            var current = await mediator.Ask<CurrentTopics>(GetTopics.Instance, AskTimeout, ct).ConfigureAwait(false);
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var topic in current.Topics)
+            {
+                // CountSubscribers is in the mediator's Internal namespace but
+                // a public message it answers: the subscribers on its node.
+                counts[topic] = await mediator.Ask<int>(new global::Akka.Cluster.Tools.PublishSubscribe.Internal.CountSubscribers(topic), AskTimeout, ct).ConfigureAwait(false);
+            }
+            return (node.ToString(), counts);
+        }
+        catch (AskTimeoutException)
+        {
+            return (node.ToString(), null);
+        }
     }
 
     /// <summary>A topic's messages from now on until cancelled.</summary>
@@ -234,8 +275,11 @@ internal sealed class TopicSubscriber : ReceiveActor
     }
 }
 
-/// <summary>A topic and its subscribers.</summary>
-internal sealed record TopicInfo(string Topic, int Subscribers);
+/// <summary>A topic and its subscribers: in all, and on each node.</summary>
+internal sealed record TopicInfo(string Topic, int Subscribers, IReadOnlyList<NodeSubscribers> Nodes);
+
+/// <summary>A node's subscribers to a topic; none when the node did not answer.</summary>
+internal sealed record NodeSubscribers(string Address, int? Subscribers);
 
 /// <summary>One message published to a followed topic.</summary>
 internal sealed record TopicMessage(string Topic, string MessageType, JsonElement? Payload, string? Sender, string At);

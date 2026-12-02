@@ -77,6 +77,42 @@ public sealed class PubSubTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Topics_Counts_The_Subscribers_On_Every_Node_And_In_All()
+    {
+        var a = await Node();
+        var b = await Node(seed: a);
+        // Each subscription is in once its own node's mediator acknowledges it.
+        for (var i = 0; i < 3; i++) await Subscribed(a, "berths");
+        await Subscribed(b, "berths");
+        await Subscribed(b, "quay-only");
+
+        var result = await PubSubMethods.TopicsAsync(a, Ct);
+
+        Assert.Equal("OK", result.Status);
+        Assert.Equal("2", result.Metadata["nodes"]);
+        Assert.Equal("0", result.Metadata["unanswered"]);
+        var topics = JsonDocument.Parse(result.Response!).RootElement.EnumerateArray()
+            .ToDictionary(t => t.GetProperty("topic").GetString()!, t => t);
+        var aAddress = AkkaCluster.Get(a).SelfAddress.ToString();
+        var bAddress = AkkaCluster.Get(b).SelfAddress.ToString();
+        int On(JsonElement topic, string node) => topic.GetProperty("nodes").EnumerateArray()
+            .Single(n => n.GetProperty("address").GetString() == node).GetProperty("subscribers").GetInt32();
+
+        Assert.Equal(4, topics["berths"].GetProperty("subscribers").GetInt32());
+        Assert.Equal(3, On(topics["berths"], aAddress));
+        Assert.Equal(1, On(topics["berths"], bAddress));
+        // A topic only B's mediator has, listed from A without waiting for gossip.
+        Assert.Equal(1, topics["quay-only"].GetProperty("subscribers").GetInt32());
+        Assert.Equal(0, On(topics["quay-only"], aAddress));
+    }
+
+    private static async Task Subscribed(ActorSystem system, string topic)
+    {
+        var subscriber = system.ActorOf(Props.Create(() => new AckProbe()));
+        await DistributedPubSub.Get(system).Mediator.Ask<SubscribeAck>(new Subscribe(topic, subscriber), TimeSpan.FromSeconds(10), Ct);
+    }
+
+    [Fact]
     public async Task Publishing_Needs_A_Policy_That_Names_The_Topic()
     {
         var a = await Node();
