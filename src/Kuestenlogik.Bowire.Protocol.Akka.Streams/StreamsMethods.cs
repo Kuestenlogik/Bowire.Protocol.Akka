@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Akka.Actor;
 using Kuestenlogik.Bowire.Models;
@@ -17,6 +18,9 @@ internal static class StreamsMethods
     internal const string ServiceName = "Streams";
     internal const string IslandsMethodName = "Islands";
     internal const string StagesMethodName = "Stages";
+    internal const string MetersMethodName = "Meters";
+    internal const string RatesMethodName = "Rates";
+    internal const string EventsMethodName = "Events";
 
     internal static bool IsStreams(string service) => string.Equals(service, ServiceName, StringComparison.Ordinal);
 
@@ -49,7 +53,37 @@ internal static class StreamsMethods
                 },
             ],
             "The stages of one island and, per connection between them, whether it waits on demand (upstream backpressured) or on input, taken inside the island."),
+            Method(MetersMethodName, streaming: false, "MetersRequest", "MeterPage",
+            [
+                Names(1),
+                new BowireFieldInfo("pageSize", 2, "int32", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+                {
+                    Description = $"Meters per page (1-{StreamsRequest.MaxPageSize}, default {StreamsRequest.DefaultPageSize}).",
+                },
+                new BowireFieldInfo("pageToken", 3, "string", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+                {
+                    Description = "The nextPageToken of the previous page, to go on from there.",
+                },
+            ],
+            "The running meters the host put into its graphs with BowireStreams.Meter: elements passed through, and time spent waiting on input and on demand since their stream started."),
+            Method(RatesMethodName, streaming: true, "RatesRequest", "MeterRates",
+            [
+                Names(1),
+                new BowireFieldInfo("intervalMs", 2, "int32", "optional", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+                {
+                    Description = $"How often a report comes, in milliseconds ({StreamsRequest.MinIntervalMs}-{StreamsRequest.MaxIntervalMs}, default {StreamsRequest.DefaultIntervalMs}).",
+                },
+            ],
+            "Per interval, each meter's elements per second and the share of the interval it waited on input and on demand (backpressure)."),
+            Method(EventsMethodName, streaming: true, "EventsRequest", "MeterEvent", [Names(1)],
+            "The meters' streams starting, completing, failing (with why), being cancelled or torn down, as it happens."),
         ]);
+
+    private static BowireFieldInfo Names(int number) =>
+        new("names", number, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
+        {
+            Description = "Only meters with a name matching one of these; * for any characters.",
+        };
 
     private static BowireMethodInfo Method(string name, bool streaming, string input, string output, List<BowireFieldInfo> fields, string summary) =>
         new(
@@ -81,6 +115,18 @@ internal static class StreamsMethods
                 }));
         }
         if (string.Equals(method, StagesMethodName, StringComparison.Ordinal)) return StagesAsync(system, request, ct);
+        if (string.Equals(method, MetersMethodName, StringComparison.Ordinal))
+        {
+            var meters = Meters.Page(system, request);
+            return Task.FromResult(new InvokeResult(
+                Response: JsonSerializer.Serialize(meters, StreamsJson.Default.MeterPage),
+                DurationMs: 0,
+                Status: "OK",
+                Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["meters"] = meters.Meters.Count.ToString(CultureInfo.InvariantCulture),
+                }));
+        }
         return Task.FromResult(new InvokeResult(null, 0, "NotFound",
             new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = $"{ServiceName}/{method} is not a unary method." }));
     }
@@ -113,9 +159,23 @@ internal static class StreamsMethods
         Status: status,
         Metadata: new Dictionary<string, string>(StringComparer.Ordinal));
 
-    internal static IAsyncEnumerable<string> StreamAsync(ExtendedActorSystem system, string method, IReadOnlyList<string> jsonMessages, CancellationToken ct)
+    internal static async IAsyncEnumerable<string> StreamAsync(
+        ExtendedActorSystem system, string method, IReadOnlyList<string> jsonMessages, [EnumeratorCancellation] CancellationToken ct)
     {
-        _ = (system, method, jsonMessages, ct);
-        return AsyncEnumerable.Empty<string>();
+        var request = StreamsRequest.Read(jsonMessages);
+        if (string.Equals(method, RatesMethodName, StringComparison.Ordinal))
+        {
+            await foreach (var report in Meters.RatesAsync(system, request, ct).ConfigureAwait(false))
+            {
+                yield return JsonSerializer.Serialize(report, StreamsJson.Default.MeterRates);
+            }
+        }
+        else if (string.Equals(method, EventsMethodName, StringComparison.Ordinal))
+        {
+            await foreach (var e in Meters.EventsAsync(system, request, ct).ConfigureAwait(false))
+            {
+                yield return JsonSerializer.Serialize(e, StreamsJson.Default.MeterEvent);
+            }
+        }
     }
 }

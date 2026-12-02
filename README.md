@@ -461,6 +461,20 @@ builder.Services.AddBowireAkkaStreams();
 
   A connection without a `from` or a `to` crosses the island's boundary. A stage's name is the path of every `Named` around it (`plus-one-select`). Akka.NET keeps this state in private fields its island actor alone may touch, so the snapshot is taken inside the island, by a message that runs the way a stage's async callback does; it only reads. An island held up inside a stage cannot answer, and after `bowire.akka.streams.answer-timeout` (default 5 s) the call says so, which already tells where it is stuck. Should a later Akka.NET keep the state elsewhere, the call says it is not available; the islands are still listed.
 
+Akka.Streams counts nothing per stage. Where the host wants numbers, it puts a **meter** into its graph, a flow that passes every element on unchanged, adds no buffer and changes no backpressure:
+
+```csharp
+source
+    .Via(BowireStreams.Meter<Order>("orders-in"))
+    .Via(enrich)
+    .Via(BowireStreams.Meter<Order>("orders-enriched"))
+    .RunWith(sink, materializer);
+```
+
+- **`Streams/Meters`** — the running meters in the order they started, a page at a time: name, island, elements passed through, and the time spent waiting on input (asked upstream, nothing came yet) and on demand (passed an element on, downstream has not asked again). `names` narrows it (`orders-*`).
+- **`Streams/Rates`** — per interval (`intervalMs`, default 2000), each meter's elements per second and the share of the interval it waited on input and on demand. Two meters around a stage tell where the time goes: much waiting on demand in front of it and on input behind it means that stage is the slow one.
+- **`Streams/Events`** — a meter's stream `running`, `completed`, `failed` (with the reason), `cancelled` by downstream, or `stopped` when it was torn down without either, with the elements it passed until then.
+
 ## Standalone: attach the bowire CLI to a running cluster
 
 Everything above runs embedded — the workbench inside the host. To watch a cluster from the standalone `bowire` CLI instead, add the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Remote`** (it brings Akka.Cluster.Tools; embedded-only users don't need it).

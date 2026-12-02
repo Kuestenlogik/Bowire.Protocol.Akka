@@ -11,6 +11,7 @@ What this plugin covers from the Akka.NET surface, and what it deliberately does
 | **Remote tap** (standalone CLI) | `Kuestenlogik.Bowire.Protocol.Akka.Remote` — relay behind the ClusterClient receptionist | ✅ | Opt-in on the host (`EnableBowireRemoteTap`), read-only; filter and payload rendering in the host; lease + heartbeat so a vanished CLI stops being served (#27, `RemoteTapTests` against a real one-node cluster over loopback). |
 | Cluster gossip / membership | cluster event stream | ⏳ | Not tapped. |
 | **Persistence** — journal, snapshots, recovery | `Kuestenlogik.Bowire.Protocol.Akka.Persistence` — Akka.Persistence.Query, the snapshot store, the tap of persistent actors | ✅ | Read-only: persistence ids and events paged by a stable cursor and followed live from it, events by tag, the latest snapshot, recovery started / completed / failed with replay count and duration (#106, `JournalTests` against the in-memory journal and Akka.Persistence.Sql on SQLite). |
+| **Akka.Streams** — islands, stages, meters | `Kuestenlogik.Bowire.Protocol.Akka.Streams` — the actor tree, a snapshot taken inside the island, opt-in `BowireStreams.Meter` | ✅ | Islands with their backlog through the public API; stages and who waits on whom by reflection on private interpreter fields, read on the island's own thread; rates, waits and stream ends from meters the host places (#107, `IslandTests`, `StageTests`, `MeterTests`). |
 | ActorSystem lifecycle (start, terminate) | `EventStream` `Terminated` | ⏳ | Optional addition once the cluster track lands. |
 
 ## Opt-in modes

@@ -70,6 +70,46 @@ public static class ConnectionStates
     public const string Failed = "failed";
 }
 
+/// <summary>A page of <c>Streams/Meters</c> (#107), in the order the meters started.</summary>
+/// <param name="Meters">The meters on this page.</param>
+/// <param name="NextPageToken">Where the next page starts: the id of the last meter on this one; null on the last.</param>
+public sealed record MeterPage(IReadOnlyList<MeterInfo> Meters, string? NextPageToken);
+
+/// <summary>A running meter and what it has seen since its stream started.</summary>
+/// <param name="Id">Its number, in the order meters started.</param>
+/// <param name="Name">The name the host gave it.</param>
+/// <param name="Island">The island it runs in, as <c>Islands</c> names it.</param>
+/// <param name="Started">When its stream was materialized.</param>
+/// <param name="Elements">Elements passed through.</param>
+/// <param name="WaitedOnInputMs">Time spent asked for an element and waiting for upstream to deliver it.</param>
+/// <param name="WaitedOnDemandMs">Time spent with an element passed on and waiting for downstream to ask again: backpressure.</param>
+public sealed record MeterInfo(long Id, string Name, string? Island, DateTime Started, long Elements, double WaitedOnInputMs, double WaitedOnDemandMs);
+
+/// <summary>One report of <c>Streams/Rates</c>: every meter over the last interval.</summary>
+/// <param name="Timestamp">When the interval ended.</param>
+/// <param name="Meters">The meters, in the order they started.</param>
+public sealed record MeterRates(DateTime Timestamp, IReadOnlyList<MeterRate> Meters);
+
+/// <summary>A meter over one interval.</summary>
+/// <param name="Id">The meter's number.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Island">Its island.</param>
+/// <param name="ElementsPerSecond">Elements passed through per second.</param>
+/// <param name="Elements">Elements passed through since its stream started.</param>
+/// <param name="WaitingOnInput">The share of the interval spent waiting for upstream, 0 to 1.</param>
+/// <param name="WaitingOnDemand">The share of the interval spent waiting for downstream to ask, 0 to 1: backpressure.</param>
+public sealed record MeterRate(long Id, string Name, string? Island, double ElementsPerSecond, long Elements, double WaitingOnInput, double WaitingOnDemand);
+
+/// <summary>A meter's stream started, completed, failed, was cancelled or torn down.</summary>
+/// <param name="Timestamp">When.</param>
+/// <param name="Id">The meter's number.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Island">Its island.</param>
+/// <param name="Phase">One of <see cref="MeterPhases"/>.</param>
+/// <param name="Elements">Elements passed through until then.</param>
+/// <param name="Reason">Why it failed or was cancelled, where it says.</param>
+public sealed record MeterEvent(DateTime Timestamp, long Id, string Name, string? Island, string Phase, long Elements, string? Reason);
+
 /// <summary>Why a <c>Streams</c> method has nothing to show.</summary>
 /// <param name="Reason">What is missing.</param>
 public sealed record StreamsUnavailable(string Reason);
@@ -79,5 +119,8 @@ public sealed record StreamsUnavailable(string Reason);
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(IslandPage))]
 [JsonSerializable(typeof(StageGraph))]
+[JsonSerializable(typeof(MeterPage))]
+[JsonSerializable(typeof(MeterRates))]
+[JsonSerializable(typeof(MeterEvent))]
 [JsonSerializable(typeof(StreamsUnavailable))]
 internal sealed partial class StreamsJson : JsonSerializerContext;
