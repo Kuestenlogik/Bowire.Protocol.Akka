@@ -80,17 +80,17 @@ public sealed class ThroughputTests
         try
         {
             var sink = Tapped(system, "sink");
+            // Up first: until its cell is started, Tells are held aside and
+            // reach the mailbox later.
+            await sink.Ask<ActorIdentity>(new Identify(null), TestContext.Current.CancellationToken);
+            counter.Drain();   // the Identify itself
             const int sent = 5000;
             for (var i = 0; i < sent; i++) sink.Tell(i);
 
-            long counted = 0;
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            while (counted < sent && !cts.IsCancellationRequested)
-            {
-                counted += counter.Drain().Where(c => c.Path == sink.Path.ToString()).Sum(c => c.Messages);
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-            }
-            Assert.Equal(sent, counted);
+            // The tap counts in the sender's Tell: once the loop is done,
+            // every message has been counted, whatever the reader does.
+            // Asserted against everything counted, so a miss shows where the counts went.
+            Assert.Contains((sink.Path.ToString(), (long)sent), counter.Drain().Select(c => (c.Path, c.Messages)));
         }
         finally
         {

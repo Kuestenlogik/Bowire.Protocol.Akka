@@ -114,15 +114,14 @@ public sealed class TellTests
         using var _s = system;
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
-        system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
-        system.ActorOf(Props.Create(() => new EchoActor(received)), "harbor-master");
+        var dock = system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
+        var master = system.ActorOf(Props.Create(() => new EchoActor(received)), "harbor-master");
         await using var channel = await Open(plugin);
 
         Assert.False(await channel.SendAsync(Request(path), TestContext.Current.CancellationToken));
         using var refusal = JsonDocument.Parse(await NextResponse(channel));
         Assert.False(string.IsNullOrEmpty(refusal.RootElement.GetProperty("refused").GetString()));
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        Assert.Empty(received);
+        await NothingBut(received, dock, master);
     }
 
     [Fact]
@@ -194,13 +193,12 @@ public sealed class TellTests
         using var _s = system;
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
-        system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
+        var dock = system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
         await using var channel = await Open(plugin);
 
         ext.DisableTell();
         Assert.False(await channel.SendAsync(Request("/user/dock-1"), TestContext.Current.CancellationToken));
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        Assert.Empty(received);
+        await NothingBut(received, dock);
     }
 
     // ---- the invoke pane ----
@@ -257,6 +255,18 @@ public sealed class TellTests
     private sealed class SingleService(ActorSystem system) : IServiceProvider
     {
         public object? GetService(Type serviceType) => serviceType == typeof(ActorSystem) ? system : null;
+    }
+
+    // A refused tell sends nothing, and would have sent it before SendAsync
+    // returned. A marker asked of each actor now comes after anything that
+    // was sent; once each has answered, only the markers may have arrived.
+    private static async Task NothingBut(ConcurrentQueue<object> received, params IActorRef[] actors)
+    {
+        foreach (var actor in actors)
+        {
+            await actor.Ask<string>("marker", TestContext.Current.CancellationToken);
+        }
+        Assert.All(received, m => Assert.Equal("marker", m));
     }
 
 #pragma warning disable CA1812 // instantiated by Akka via reflection

@@ -122,8 +122,11 @@ public sealed class SingletonSplitBrainTests : IAsyncLifetime
 
         Assert.True(await first);
         var seen = new List<JsonElement> { JsonDocument.Parse(events.Current).RootElement };
+        // The facts and the resolver's reasons come from two sources, in no
+        // fixed order between them: read until both are in.
         while (!seen.Any(f => f.GetProperty("kind").GetString() is "downed" or "removed"
-                              && f.GetProperty("member").GetString() == cAddress))
+                              && f.GetProperty("member").GetString() == cAddress)
+               || !seen.Any(f => f.GetProperty("source").GetString() == "resolver"))
         {
             Assert.True(await events.MoveNextAsync());
             seen.Add(JsonDocument.Parse(events.Current).RootElement);

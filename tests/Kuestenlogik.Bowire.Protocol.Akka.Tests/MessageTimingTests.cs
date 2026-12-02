@@ -175,7 +175,9 @@ public sealed class MessageTimingTests
             using var gate = new SemaphoreSlim(0);
             var release = await Hold(crane, gate);
             crane.Tell("lift-1");
-            var snapshot = Assert.Single(ext.SnapshotMailboxes(null, 5, nonEmptyOnly: true));
+            // The crane's mailbox: with the tap as every actor's default, the
+            // system's own actors may still have their start-up messages queued.
+            var snapshot = Assert.Single(ext.SnapshotMailboxes(crane.Path.ToString(), 5, nonEmptyOnly: true));
             var queued = Assert.Single(snapshot.Head);
             Assert.Equal("System.String", queued.MessageType);
             Assert.Equal("lift-1", queued.Payload);

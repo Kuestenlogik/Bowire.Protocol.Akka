@@ -116,14 +116,15 @@ public sealed class TapFilterTests
 
     // ---- at the tap ----
 
-    private static async Task<List<TappedMessage>> Drain(ChannelReader<TappedMessage> reader, TimeSpan quiet)
+    // Everything up to and including the message with this payload.
+    private static async Task<List<TappedMessage>> Until(ChannelReader<TappedMessage> reader, string payload)
     {
         var got = new List<TappedMessage>();
         while (true)
         {
-            using var cts = new CancellationTokenSource(quiet);
-            try { got.Add(await reader.ReadAsync(cts.Token)); }
-            catch (OperationCanceledException) { return got; }
+            var m = await reader.ReadAsync(TestContext.Current.CancellationToken);
+            got.Add(m);
+            if (m.Payload == payload) return got;
         }
     }
 
@@ -138,14 +139,14 @@ public sealed class TapFilterTests
         {
             var dock = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "dock-1");
             var master = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "harbor-master");
-            dock.Tell("to-dock");
+            // The master's message first, and seen by the unfiltered reader:
+            // had it passed the dock filter, it would come before the dock's.
             master.Tell("to-master");
+            Assert.Contains(await Until(all, "to-master"), m => m.Payload == "to-master");
+            dock.Tell("to-dock");
 
-            var fromDocks = await Drain(docks, TimeSpan.FromMilliseconds(500));
-            var fromAll = await Drain(all, TimeSpan.FromMilliseconds(200));
-            Assert.Equal(["to-dock"], fromDocks.Select(m => m.Payload));
-            Assert.Contains(fromAll, m => m.Payload == "to-master");
-            Assert.Contains(fromAll, m => m.Payload == "to-dock");
+            Assert.Equal(["to-dock"], (await Until(docks, "to-dock")).Select(m => m.Payload));
+            Assert.Contains(await Until(all, "to-dock"), m => m.Payload == "to-dock");
         }
         finally
         {
@@ -167,10 +168,11 @@ public sealed class TapFilterTests
             var sink = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "sink");
             sink.Tell("the-one");
             for (var i = 0; i < 5000; i++) sink.Tell(i);
-            await Task.Delay(500, TestContext.Current.CancellationToken);
+            // A last string after the flood: when it is read, everything
+            // before it has been through the filter.
+            sink.Tell("the-end");
 
-            var got = await Drain(rare, TimeSpan.FromMilliseconds(300));
-            Assert.Equal(["the-one"], got.Select(m => m.Payload));
+            Assert.Equal(["the-one", "the-end"], (await Until(rare, "the-end")).Select(m => m.Payload));
         }
         finally { ext.Unsubscribe(token); }
     }
@@ -184,14 +186,16 @@ public sealed class TapFilterTests
         var a = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "a");
         var b = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "b");
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        var ct = TestContext.Current.CancellationToken;
         var stream = plugin.InvokeStreamAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
-            BowireAkkaProtocol.MonitorMethodName, ["""{ "paths": ["/user/b"] }"""], false, ct: cts.Token).GetAsyncEnumerator(cts.Token);
+            BowireAkkaProtocol.MonitorMethodName, ["""{ "paths": ["/user/b"] }"""], false, ct: ct).GetAsyncEnumerator(ct);
         try
         {
-            var first = stream.MoveNextAsync();   // subscribes
-            await Task.Delay(200, TestContext.Current.CancellationToken);
+            // Both up, so each Tell reaches the tap as it is made; the first
+            // MoveNext subscribes before it waits.
+            await a.Ask<ActorIdentity>(new Identify(null), ct);
+            await b.Ask<ActorIdentity>(new Identify(null), ct);
+            var first = stream.MoveNextAsync();
             a.Tell("not-this");
             b.Tell("this");
             Assert.True(await first);

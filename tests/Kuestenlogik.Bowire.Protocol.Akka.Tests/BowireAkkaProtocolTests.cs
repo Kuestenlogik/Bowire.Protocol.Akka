@@ -59,43 +59,20 @@ public sealed class BowireAkkaProtocolTests
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(BuildSp(system));
 
-        // Drive the streaming subscription on a background task so we can
-        // produce a message AFTER the subscriber registers — otherwise
-        // the tap mailbox short-circuits (no subscribers).
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var stream = plugin.InvokeStreamAsync(
+        // The first MoveNext subscribes before it waits: a message told after
+        // it is seen, which is the handshake.
+        await using var stream = plugin.InvokeStreamAsync(
             "akka://embedded",
             BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.MonitorMethodName,
-            [], false, null, cts.Token);
+            [], false, null, TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        var first = stream.MoveNextAsync().AsTask();
+        system.ActorOf(PingActor.Build().WithMailbox("akka.actor.bowire-tap"), "ping").Tell("hello");
 
-        var pump = Task.Run(async () =>
-        {
-            // Heartbeat — re-Tell every 100 ms until the consumer has
-            // pulled the first envelope and signalled cancellation.
-            // Initial Subscribe→ActorOf race is what this works around.
-            for (var i = 0; i < 40 && !cts.IsCancellationRequested; i++)
-            {
-                if (system.WhenTerminated.IsCompleted) break;
-                var ping = system.ActorOf(PingActor.Build().WithMailbox("akka.actor.bowire-tap"), $"ping-{i}");
-                ping.Tell("hello");
-                await Task.Delay(100, cts.Token);
-            }
-        }, TestContext.Current.CancellationToken);
-
-        try
-        {
-            await foreach (var json in stream.WithCancellation(cts.Token))
-            {
-                using var doc = JsonDocument.Parse(json);
-                Assert.Equal("System.String", doc.RootElement.GetProperty("MessageType").GetString());
-                Assert.Equal("hello", doc.RootElement.GetProperty("Payload").GetString());
-                await cts.CancelAsync();
-                break;
-            }
-        }
-        catch (OperationCanceledException) { /* expected after first yield */ }
-        try { await pump; } catch (OperationCanceledException) { /* expected */ }
+        Assert.True(await first);
+        using var doc = JsonDocument.Parse(stream.Current);
+        Assert.Equal("System.String", doc.RootElement.GetProperty("MessageType").GetString());
+        Assert.Equal("hello", doc.RootElement.GetProperty("Payload").GetString());
     }
 
     private static ServiceProvider BuildSp(ActorSystem system)

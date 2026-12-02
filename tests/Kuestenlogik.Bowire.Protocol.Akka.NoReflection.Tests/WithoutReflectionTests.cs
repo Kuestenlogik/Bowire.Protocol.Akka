@@ -89,7 +89,8 @@ public sealed class WithoutReflectionTests
     public async Task The_Mailboxes_Answer_Arrives()
     {
         using var system = Start("noreflect-mailboxes");
-        Dock(system);
+        // Up, so its mailbox, made with its cell, is in the view.
+        await Dock(system).Ask<ActorIdentity>(new Identify(null), Ct);
         var result = await Plugin(system).InvokeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.MailboxesMethodName, ["""{ "path": "/user/dock" }"""], false, ct: Ct);
 

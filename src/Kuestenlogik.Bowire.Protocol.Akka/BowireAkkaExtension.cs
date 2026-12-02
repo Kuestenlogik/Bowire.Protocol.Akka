@@ -69,8 +69,37 @@ public sealed class BowireAkkaExtension : IExtension
         _counters = counters;
         _watching = subscribers.Length > 0 || counters.Length > 0 || _samplers.Length > 0;
         _timing = counters.Length > 0 || _timed.Length > 0;
+        // Whoever waits for the change hears of it, and the next wait is for the one after.
+        if (_watching != _watchingSignalFor)
+        {
+            _watchingSignal.TrySetResult();
+            _watchingSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _watchingSignalFor = _watching;
+        }
     }
 
+    private TaskCompletionSource _watchingSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _watchingSignalFor;
+
+    /// <summary>
+    /// Completes once somebody watches (<paramref name="watching"/> true) or
+    /// nobody does any more (false): a reader, a counter or a sampler came or
+    /// went. A handshake for a caller that has to know, such as a remote
+    /// relay's subscription arriving.
+    /// </summary>
+    internal async Task WhenWatching(bool watching, CancellationToken ct)
+    {
+        while (true)
+        {
+            Task changed;
+            lock (_lock)
+            {
+                if (_watching == watching) return;
+                changed = _watchingSignal.Task;
+            }
+            await changed.WaitAsync(ct).ConfigureAwait(false);
+        }
+    }
     // Every live tap mailbox by owner path (#28). Filled at actor creation,
     // emptied at actor stop — nothing per message.
     private readonly ConcurrentDictionary<string, BowireTapMessageQueue> _mailboxes = new(StringComparer.Ordinal);

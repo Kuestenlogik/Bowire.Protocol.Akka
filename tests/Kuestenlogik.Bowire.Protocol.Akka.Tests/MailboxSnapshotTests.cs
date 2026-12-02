@@ -30,28 +30,14 @@ public sealed class MailboxSnapshotTests
         return (system, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system));
     }
 
-    private static async Task<MailboxSnapshot> WaitForDepth(BowireAkkaExtension ext, IActorRef actor, int depth)
-    {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (true)
-        {
-            var m = ext.SnapshotMailboxes(actor.Path.ToString(), head: 5, nonEmptyOnly: false).SingleOrDefault();
-            if (m is not null && m.Depth == depth) return m;
-            if (cts.IsCancellationRequested) throw new TimeoutException($"depth {m?.Depth}, expected {depth}");
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
-    }
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // An actor's cell, and with it the mailbox, is set up asynchronously after
-    // ActorOf returns; the view shows it once it exists.
-    private static async Task<int> WaitForCount(BowireAkkaExtension ext, string prefix, int expected)
-    {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        int n;
-        while ((n = ext.SnapshotMailboxes(prefix, 0, false).Count) != expected && !cts.IsCancellationRequested)
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        return n;
-    }
+    // An actor that answered Identify is up, and its mailbox, made with its
+    // cell, is in the view.
+    private static Task<ActorIdentity> Up(IActorRef actor) => actor.Ask<ActorIdentity>(new Identify(null), Ct);
+
+    private static MailboxSnapshot Single(BowireAkkaExtension ext, IActorRef actor) =>
+        Assert.Single(ext.SnapshotMailboxes(actor.Path.ToString(), head: 5, nonEmptyOnly: false));
 
     [Fact]
     public async Task The_Head_Shows_What_Waits_And_The_Actor_Still_Gets_All_Of_It_In_Order()
@@ -59,23 +45,23 @@ public sealed class MailboxSnapshotTests
         var (system, ext) = Start("mb-order");
         using var _ = system;
         using var gate = new ManualResetEventSlim(false);
-        var received = new ConcurrentQueue<int>();
-        var actor = system.ActorOf(Props.Create(() => new GatedActor(gate, received)).WithMailbox("akka.actor.bowire-tap"), "gated");
+        var gated = new Gated(gate, expected: 10);
+        var actor = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "gated");
 
         for (var i = 0; i < 10; i++) actor.Tell(i);
 
         // Message 0 is being processed (and blocks); 1..9 wait.
-        var snapshot = await WaitForDepth(ext, actor, 9);
+        await gated.Started.Task.WaitAsync(Ct);
+        var snapshot = Single(ext, actor);
+        Assert.Equal(9, snapshot.Depth);
         Assert.Equal(["1", "2", "3", "4", "5"], snapshot.Head.Select(q => q.Payload));
         Assert.All(snapshot.Head, q => Assert.Equal(typeof(int).FullName, q.MessageType));
 
         // Looking twice changes nothing either.
-        Assert.Equal(snapshot.Head, (await WaitForDepth(ext, actor, 9)).Head);
+        Assert.Equal(snapshot.Head, Single(ext, actor).Head);
 
         gate.Set();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (received.Count < 10 && !cts.IsCancellationRequested) await Task.Delay(10, TestContext.Current.CancellationToken);
-        Assert.Equal(Enumerable.Range(0, 10), received);
+        Assert.Equal(Enumerable.Range(0, 10), await gated.All.Task.WaitAsync(Ct));
     }
 
     [Fact]
@@ -84,39 +70,31 @@ public sealed class MailboxSnapshotTests
         var (system, ext) = Start("mb-stop");
         using var _ = system;
         var actor = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "short-lived");
-        Assert.Equal(1, await WaitForCount(ext, actor.Path.ToString(), 1));
+        await Up(actor);
+        Single(ext, actor);
 
-        await actor.GracefulStop(TimeSpan.FromSeconds(3));
-        Assert.Equal(0, await WaitForCount(ext, actor.Path.ToString(), 0));
+        // The mailbox is cleaned up as the actor terminates, before anyone
+        // watching hears of it, so it is gone when GracefulStop returns.
+        await actor.GracefulStop(TimeSpan.FromSeconds(30));
+        Assert.Empty(ext.SnapshotMailboxes(actor.Path.ToString(), 0, false));
     }
 
     [Fact]
     public async Task An_Actor_Recreated_Under_The_Same_Name_Stays_In_The_View()
     {
-        // The old mailbox's clean-up can run after the new one registered; it
-        // must take out itself, not its successor.
+        // The old mailbox's clean-up must take out itself, not its successor.
         var (system, ext) = Start("mb-recreate");
         using var _ = system;
-        var first = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "again");
-        await first.GracefulStop(TimeSpan.FromSeconds(3));
-        // The name is free once the parent has processed the stop, which is
-        // after GracefulStop returns — so try until it is.
-        IActorRef? second = null;
-        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
-        {
-            while (second is null)
-            {
-                try { second = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "again"); }
-                catch (InvalidActorNameException) when (!cts.IsCancellationRequested)
-                {
-                    await Task.Delay(20, TestContext.Current.CancellationToken);
-                }
-            }
-        }
-        Assert.Equal(1, await WaitForCount(ext, second.Path.ToString(), 1));
-        // And it stays: nothing late takes it out again.
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        Assert.Single(ext.SnapshotMailboxes(second.Path.ToString(), 0, false));
+        var keeper = system.ActorOf(Props.Create<Keeper>(), "keeper");
+        var first = await keeper.Ask<IActorRef>(Keeper.Make, Ct);
+        await Up(first);
+        // The keeper answers once it was told the child is gone: by then the
+        // name is free and the old mailbox has been cleaned up.
+        await keeper.Ask<string>(Keeper.Stop, Ct);
+
+        var second = await keeper.Ask<IActorRef>(Keeper.Make, Ct);
+        await Up(second);
+        Assert.Equal(second.Path.ToString(), Single(ext, second).Path);
     }
 
     [Fact]
@@ -125,12 +103,14 @@ public sealed class MailboxSnapshotTests
         var (system, ext) = Start("mb-filter");
         using var _ = system;
         using var gate = new ManualResetEventSlim(false);
-        var busy = system.ActorOf(Props.Create(() => new GatedActor(gate, new ConcurrentQueue<int>())).WithMailbox("akka.actor.bowire-tap"), "dock-busy");
-        system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "dock-idle");
-        system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "harbor-master");
+        var gated = new Gated(gate, expected: 2);
+        var busy = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "dock-busy");
+        var idle = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "dock-idle");
+        var master = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "harbor-master");
         busy.Tell(1); busy.Tell(2);
-        await WaitForDepth(ext, busy, 1);
-        await WaitForCount(ext, "akka://mb-filter/user/", 3);
+        await gated.Started.Task.WaitAsync(Ct);
+        await Up(idle);
+        await Up(master);
 
         var docks = ext.SnapshotMailboxes("akka://mb-filter/user/dock", 0, false);
         Assert.Equal(2, docks.Count);
@@ -148,8 +128,7 @@ public sealed class MailboxSnapshotTests
     {
         var (system, _) = Start("mb-invoke");
         using var __ = system;
-        system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "one");
-        await WaitForCount(BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system), "akka://mb-invoke/user/", 1);
+        await Up(system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "one"));
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
 
@@ -185,12 +164,51 @@ public sealed class MailboxSnapshotTests
         protected override void OnReceive(object message) { }
     }
 
-    private sealed class GatedActor(ManualResetEventSlim gate, ConcurrentQueue<int> received) : UntypedActor
+    // What a gated actor tells the test: that it started on its first
+    // message, and every int once the expected number arrived.
+    private sealed class Gated(ManualResetEventSlim gate, int expected)
+    {
+        public ManualResetEventSlim Gate { get; } = gate;
+        public int Expected { get; } = expected;
+        public List<int> Received { get; } = [];
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<int[]> All { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class GatedActor(Gated gated) : UntypedActor
     {
         protected override void OnReceive(object message)
         {
-            gate.Wait(TimeSpan.FromSeconds(10));
-            if (message is int i) received.Enqueue(i);
+            gated.Started.TrySetResult();
+            gated.Gate.Wait(TimeSpan.FromSeconds(30));
+            if (message is int i) gated.Received.Add(i);
+            if (gated.Received.Count == gated.Expected) gated.All.TrySetResult([.. gated.Received]);
+        }
+    }
+
+    // Makes its child "again", stops it, and answers once it is gone.
+    private sealed class Keeper : ReceiveActor
+    {
+        public const string Make = "make";
+        public const string Stop = "stop";
+
+        private IActorRef? _child;
+        private IActorRef? _asked;
+
+        public Keeper()
+        {
+            Receive<string>(m => m == Make, _ =>
+            {
+                _child = Context.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "again");
+                Sender.Tell(_child);
+            });
+            Receive<string>(m => m == Stop, _ =>
+            {
+                _asked = Sender;
+                Context.Watch(_child!);
+                Context.Stop(_child!);
+            });
+            Receive<Terminated>(_ => _asked!.Tell("gone"));
         }
     }
 #pragma warning restore CA1812

@@ -124,9 +124,9 @@ public sealed class RemoteTapTests : IAsyncLifetime
         try
         {
             var first = stream.MoveNextAsync();
-            // Keep telling until the subscription is in place on the host.
+            // The subscription in place on the host is the handshake.
             var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
-            while (!ext.HasSubscribers) await Task.Delay(50, cts.Token);
+            await ext.WhenWatching(true, cts.Token);
             master.Tell(new ShipDocked(1, "not-this"));
             dock.Tell(new ShipDocked(17, "Nordstern"));
 
@@ -150,12 +150,12 @@ public sealed class RemoteTapTests : IAsyncLifetime
         var stream = plugin.InvokeStreamAsync(url, BowireAkkaProtocol.TapServiceName, BowireAkkaProtocol.MonitorMethodName,
             [], false, ct: cts.Token).GetAsyncEnumerator(cts.Token);
         var pending = stream.MoveNextAsync().AsTask();
-        await WaitFor(() => ext.HasSubscribers);
+        await ext.WhenWatching(true, TestContext.Current.CancellationToken);
 
         await cts.CancelAsync();
         try { await pending; } catch (OperationCanceledException) { /* what cancelling is */ }
         await stream.DisposeAsync();
-        await WaitFor(() => !ext.HasSubscribers);
+        await ext.WhenWatching(false, TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -169,8 +169,9 @@ public sealed class RemoteTapTests : IAsyncLifetime
         var probe = system.ActorOf(Props.Create<SinkActor>());
 
         relay.Tell(new RemoteTapSubscribe("gone", [], [], true, 0), probe);
-        await WaitFor(() => ext.HasSubscribers);
-        await WaitFor(() => !ext.HasSubscribers, TimeSpan.FromSeconds(10));
+        await ext.WhenWatching(true, TestContext.Current.CancellationToken);
+        // The lease running out is what ends it: nothing else does.
+        await ext.WhenWatching(false, TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -186,16 +187,6 @@ public sealed class RemoteTapTests : IAsyncLifetime
         var plugin = new BowireAkkaRemoteProtocol();
         Assert.Null(await plugin.OpenChannelAsync("akka.tcp://x@127.0.0.1:1", "Tap", "Tell", false,
             ct: TestContext.Current.CancellationToken));
-    }
-
-    private static async Task WaitFor(Func<bool> condition, TimeSpan? timeout = null)
-    {
-        using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(10));
-        while (!condition())
-        {
-            if (cts.IsCancellationRequested) Assert.Fail("condition not reached in time");
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
     }
 
 #pragma warning disable CA1812 // instantiated by Akka via reflection
