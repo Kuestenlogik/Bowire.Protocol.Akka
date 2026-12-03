@@ -34,7 +34,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Remote;
 public static class BowireRemoteTap
 {
     /// <summary>Path of the relay under <c>/user</c>, as ClusterClient addresses it.</summary>
-    public const string RelayName = "bowire-tap-relay";
+    public const string RelayName = AkkaSecurityChecks.RemoteTapRelayName;
 
     /// <summary>The path ClusterClient sends to.</summary>
     public const string RelayPath = "/user/" + RelayName;

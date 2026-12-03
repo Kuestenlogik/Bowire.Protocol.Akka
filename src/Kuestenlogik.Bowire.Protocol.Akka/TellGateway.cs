@@ -77,9 +77,7 @@ public sealed class TellPolicy
         MessageTypes = types;
         if (Paths.Count == 0) throw new ArgumentException("A tell policy needs at least one actor path pattern.", nameof(paths));
         if (MessageTypes.Count == 0) throw new ArgumentException("A tell policy needs at least one message type.", typesParameter);
-        _paths = [.. Paths.Select(p => new Regex(
-            "^" + Regex.Escape(p).Replace("\\*", ".*", StringComparison.Ordinal) + "$",
-            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)))];
+        _paths = [.. Paths.Select(Pattern)];
     }
 
     /// <summary>
@@ -97,6 +95,13 @@ public sealed class TellPolicy
         new(paths, infos, "message-types");
 
     internal bool AllowsPath(string pathFromRoot) => _paths.Any(p => p.IsMatch(pathFromRoot));
+
+    /// <summary>Whether the single <paramref name="pattern"/> matches <paramref name="pathFromRoot"/>, as a policy would.</summary>
+    internal static bool PatternAllows(string pattern, string pathFromRoot) => Pattern(pattern).IsMatch(pathFromRoot);
+
+    private static Regex Pattern(string pattern) => new(
+        "^" + Regex.Escape(pattern).Replace("\\*", ".*", StringComparison.Ordinal) + "$",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
 
     /// <summary>The JSON type info of the allowed type named <paramref name="name"/>: what it is read with, and what its form is built from.</summary>
     internal JsonTypeInfo TypeInfo(string name) => _infos[name];

@@ -20,7 +20,8 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// <c>Kuestenlogik.Bowire.Protocol.Akka.Remote</c> package instead (#27).
 /// </para>
 /// </summary>
-public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Kuestenlogik.Bowire.Semantics.IBowireSchemaHints
+public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Kuestenlogik.Bowire.Semantics.IBowireSchemaHints,
+    Kuestenlogik.Bowire.Security.IBowireSecurityChecks
 {
     /// <inheritdoc />
     public BowireManualEntryForm DescribeManualEntry() => AkkaManualEntry.Embedded;
@@ -90,6 +91,21 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         // Restarts are counted from here on, so the first look at them is not empty (#101).
         if (_system is ExtendedActorSystem system)
             BowireAkkaExtensionProvider.Instance.Apply(system).Lifecycle.Start();
+    }
+
+    /// <summary>
+    /// #110 — the host's actor system checked for what it exposes: remoting
+    /// without TLS, an open receptionist, the remote tap on such a
+    /// transport, a wide Tell policy. Runs for an <c>akka://</c> target (or
+    /// none) when the plugin sits in a host with an actor system; reads only.
+    /// </summary>
+    public Task<IReadOnlyList<Kuestenlogik.Bowire.Security.BowireSecurityCheckResult>> RunSecurityChecksAsync(
+        Kuestenlogik.Bowire.Security.BowireSecurityCheckContext context, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return _system is null || !AkkaSecurityChecks.Covers(context.Target)
+            ? Task.FromResult<IReadOnlyList<Kuestenlogik.Bowire.Security.BowireSecurityCheckResult>>([])
+            : AkkaSecurityChecks.RunAsync(_system, ct);
     }
 
     /// <inheritdoc />

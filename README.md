@@ -345,6 +345,19 @@ Without a Tell policy there are no Tell or Ask tools. `Tap/Tell` itself is a cha
 
 The streams are tools too: `Tap_MonitorMessages`, `Tap_Throughput`, `Lifecycle_Events` and `Log_Events`. A call returns a sample of the stream, never the stream itself: the messages that arrive until `_maxFrames` or `_durationMs`, or until the stream ends. The adapter's options cap both bounds (by default 200 frames and 30 s).
 
+### What the actor system exposes (security checks)
+
+The plugin brings its own checks to Bowire's OWASP scan (`bowire scan`, or the workbench's scan). It reads them from the host's actor system: its configuration, the actors that run, and the Tell policy. It sends nothing but an `Identify` to see whether an actor runs. Each result lands under its OWASP entry in the scan report and SARIF, and names the setting to change:
+
+| Check | Reported when | OWASP |
+|---|---|---|
+| `REMOTING-NO-TLS` | the provider is `remote` or `cluster` and `akka.remote.dot-netty.tcp.enable-ssl` is off. The severity is high when the system listens beyond loopback, low when it listens only on loopback | API8:2023, CWE-319 |
+| `RECEPTIONIST-OPEN` | a ClusterClient receptionist runs, and remoting is reachable from the network without TLS | API8:2023, CWE-306 |
+| `REMOTE-TAP-UNTRUSTED` | Bowire's remote tap (`EnableBowireRemoteTap`) runs on such a transport. The severity is critical when `bowire.akka.remote-tap.allow-tell = on` | API8:2023, CWE-319 |
+| `TELL-POLICY-WIDE` | a Tell path pattern reaches every user actor (`/user/*`) or system actors (`*`, `/*`), or a message type is `object`, abstract or an interface | API5:2023, CWE-284 |
+
+The checks run when the plugin sits in a host with an actor system, and the scan's target is `akka://…`, `akka.tcp://…` or empty. For a target of another protocol they answer nothing.
+
 ## Who is in the cluster
 
 For a host that runs Akka.Cluster, the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Cluster`** adds a `Cluster` service (hosts without a cluster need not pull in Akka.Cluster):
