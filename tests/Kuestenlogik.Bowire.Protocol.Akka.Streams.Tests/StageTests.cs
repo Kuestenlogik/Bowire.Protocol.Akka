@@ -30,6 +30,19 @@ public sealed class StageTests
         Assert.Single((await IslandTests.Call(system, StreamsMethods.IslandsMethodName, "{}")).GetProperty("islands").EnumerateArray())
             .GetProperty("path").GetString()!;
 
+    /// <summary>
+    /// For a stream with nothing flowing that could say it runs.
+    /// Materializing returns before the island's actor exists; it answers
+    /// Identify only after it was created and its PreStart set up the
+    /// interpreter. Not for an island held up in a stage: it answers nothing.
+    /// </summary>
+    private static async Task<string> Running(ActorSystem system, string island)
+    {
+        var identity = await system.ActorSelection(island).Ask<ActorIdentity>(new Identify(null), cancellationToken: Ct);
+        Assert.NotNull(identity.Subject);
+        return island;
+    }
+
     // By its type: Akka joins a stage's name from every Named around it.
     private static JsonElement Stage(JsonElement part, string type) =>
         part.GetProperty("stages").EnumerateArray().Single(s => s.GetProperty("type").GetString()!.StartsWith(type + "<", StringComparison.Ordinal));
@@ -52,7 +65,7 @@ public sealed class StageTests
             .Run(materializer);
         try
         {
-            var graph = await Stages(system, await OnlyIsland(system));
+            var graph = await Stages(system, await Running(system, await OnlyIsland(system)));
             var part = Assert.Single(graph.GetProperty("parts").EnumerateArray());
             var @double = Stage(part, "Select");
             var drain = Stage(part, "IgnoreSink");
