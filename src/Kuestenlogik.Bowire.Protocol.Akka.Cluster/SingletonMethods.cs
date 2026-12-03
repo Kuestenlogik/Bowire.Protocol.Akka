@@ -217,7 +217,7 @@ internal static class SplitBrainMethods
                 OutputType: new BowireMessageInfo("SplitBrainEvent", $"{ServiceName}.SplitBrainEvent", []),
                 MethodType: "ServerStreaming")
             {
-                Summary = "Members becoming unreachable and reachable, being downed and removed, and the resolver's decisions as it logs them (which side it keeps, whom it downs, why).",
+                Summary = "Members becoming unreachable and reachable, being downed and removed, and the resolver's decisions as it logs them (which side it keeps, whom it downs, why) on the node that takes them, the leader among the reachable nodes.",
             },
         ]);
 

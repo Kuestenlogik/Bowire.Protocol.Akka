@@ -115,26 +115,60 @@ public sealed class SingletonSplitBrainTests : IAsyncLifetime
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         cts.CancelAfter(TimeSpan.FromSeconds(90));
-        await using var events = SplitBrainMethods.EventsAsync(a, cts.Token).GetAsyncEnumerator(cts.Token);
-        var first = events.MoveNextAsync().AsTask();
+        // Only the leader among the reachable nodes decides, and only its log
+        // carries the reasons. The leader is the node with the lowest address,
+        // which the free ports make A or B: watch both. Each stream subscribes
+        // in its first MoveNextAsync, before C goes away.
+        await using var aEvents = SplitBrainMethods.EventsAsync(a, cts.Token).GetAsyncEnumerator(cts.Token);
+        await using var bEvents = SplitBrainMethods.EventsAsync(b, cts.Token).GetAsyncEnumerator(cts.Token);
+        var aNext = aEvents.MoveNextAsync().AsTask();
+        var bNext = bEvents.MoveNextAsync().AsTask();
         _nodes.Remove(c);
         await c.Terminate();
 
-        Assert.True(await first);
-        var seen = new List<JsonElement> { JsonDocument.Parse(events.Current).RootElement };
+        var seen = new List<JsonElement>();
+        bool Downed(JsonElement f) => f.GetProperty("kind").GetString() is "downed" or "removed"
+            && f.GetProperty("member").GetString() == cAddress;
+        // The decision that names C, not the resolver's earlier "waiting for stable-after".
+        bool Decided(JsonElement f) => f.GetProperty("source").GetString() == "resolver"
+            && f.GetProperty("message").GetString()!.Contains(cAddress, StringComparison.Ordinal);
         // The facts and the resolver's reasons come from two sources, in no
         // fixed order between them: read until both are in.
-        while (!seen.Any(f => f.GetProperty("kind").GetString() is "downed" or "removed"
-                              && f.GetProperty("member").GetString() == cAddress)
-               || !seen.Any(f => f.GetProperty("source").GetString() == "resolver"))
+        while (!seen.Any(Downed) || !seen.Any(Decided))
         {
-            Assert.True(await events.MoveNextAsync());
-            seen.Add(JsonDocument.Parse(events.Current).RootElement);
+            var done = await Task.WhenAny(aNext, bNext);
+            Assert.True(await done, "a stream ended");
+            if (done == aNext)
+            {
+                seen.Add(JsonDocument.Parse(aEvents.Current).RootElement);
+                aNext = aEvents.MoveNextAsync().AsTask();
+            }
+            else
+            {
+                seen.Add(JsonDocument.Parse(bEvents.Current).RootElement);
+                bNext = bEvents.MoveNextAsync().AsTask();
+            }
         }
-        _ = b;
 
         Assert.Contains(seen, f => f.GetProperty("kind").GetString() == "unreachable" && f.GetProperty("member").GetString() == cAddress);
-        Assert.Contains(seen, f => f.GetProperty("source").GetString() == "resolver");
+
+        // Each stream still has a read pending; it ends before the stream is
+        // disposed, with a late frame or with the cancellation.
+        await cts.CancelAsync();
+        await Settled(aNext);
+        await Settled(bNext);
+    }
+
+    private static async Task Settled(Task<bool> read)
+    {
+        try
+        {
+            await read;
+        }
+        catch (OperationCanceledException)
+        {
+            // cancelled before another frame came: the expected end
+        }
     }
 
     private static async Task<JsonElement> Next(IAsyncEnumerator<string> frames, string kind)
