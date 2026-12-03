@@ -18,7 +18,9 @@ internal sealed record ClusterMember(string Address, IReadOnlyList<string> Roles
 /// <param name="Leader">The leader, or null while there is none.</param>
 /// <param name="RoleLeaders">The leader of each role, null for a role without one.</param>
 /// <param name="Members">The members.</param>
-internal sealed record ClusterState(string Self, string? Leader, IReadOnlyDictionary<string, string?> RoleLeaders, IReadOnlyList<ClusterMember> Members);
+/// <param name="Topology">The members as Bowire's topology view draws them (#142).</param>
+internal sealed record ClusterState(string Self, string? Leader, IReadOnlyDictionary<string, string?> RoleLeaders, IReadOnlyList<ClusterMember> Members,
+    Kuestenlogik.Bowire.Topology.BowireTopology? Topology = null);
 
 /// <summary>One frame of <c>Cluster/Events</c>.</summary>
 /// <param name="Kind">joined, up, weakly-up, left, exited, downed, removed, unreachable, reachable, leader-changed or role-leader-changed.</param>
@@ -26,7 +28,9 @@ internal sealed record ClusterState(string Self, string? Leader, IReadOnlyDictio
 /// <param name="Leader">The new leader, for a leader change; null when there is none.</param>
 /// <param name="Role">The role, for a role leader change.</param>
 /// <param name="At">When the observing node saw it, ISO 8601 UTC.</param>
-internal sealed record ClusterEventFrame(string Kind, ClusterMember? Member, string? Leader, string? Role, string At);
+/// <param name="Topology">The members after the change, as Bowire's topology view draws them (#142).</param>
+internal sealed record ClusterEventFrame(string Kind, ClusterMember? Member, string? Leader, string? Role, string At,
+    Kuestenlogik.Bowire.Topology.BowireTopology? Topology = null);
 
 /// <summary>Why there is no cluster to show.</summary>
 internal sealed record ClusterUnavailable(string Reason);

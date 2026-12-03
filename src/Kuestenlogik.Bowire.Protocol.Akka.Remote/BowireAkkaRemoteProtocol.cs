@@ -132,11 +132,12 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
     }
 
     // #113 — over the remote tap the message stream spans every node with a
-    // relay: two fields the embedded method has no use for.
+    // relay: the embedded method's nodes field means every relayed node here,
+    // and nodeEvents is the remote tap's own.
     private static BowireMethodInfo WithNodeFields(BowireMethodInfo method)
     {
         if (method.Name != BowireAkkaProtocol.MonitorMethodName) return method;
-        var fields = method.InputType.Fields;
+        var fields = method.InputType.Fields.Where(f => f.Name != "nodes").ToList();
         var next = fields.Count == 0 ? 1 : fields.Max(f => f.Number) + 1;
         return method with
         {

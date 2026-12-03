@@ -154,6 +154,11 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
                 {
                     Description = "Also send a processed event per message once its actor has handled it, with WaitMs (in the mailbox) and ProcessingMs (handling it); default false.",
                 },
+                // #142 — a cluster topology node's "Tap its actors" names its node.
+                new BowireFieldInfo("nodes", 6, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
+                {
+                    Description = "Only these nodes, by address (e.g. akka.tcp://Harbor@10.0.0.5:4053). This tap shows this node's own actors; another node's are tapped over the remote tap.",
+                },
             ]),
             OutputType: new BowireMessageInfo("TappedMessage", $"{TapServiceName}.TappedMessage", []),
             MethodType: "ServerStreaming");
@@ -409,6 +414,12 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             yield break;
         }
 
+        if (OtherNodesOnly(ext, jsonMessages) is { } elsewhere)
+        {
+            yield return elsewhere;
+            yield break;
+        }
+
         var reader = extension.Subscribe(ReadMonitorRequest(jsonMessages), ReadPayloadFormat(jsonMessages), ReadTimings(jsonMessages), out var token);
         try
         {
@@ -447,7 +458,35 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         if (_system is not ExtendedActorSystem ext || _contributions.Any(c => c.Offers(service)))
             return Task.FromResult(AkkaStreamSubscriptions.Pumped(Stream));
         return Task.FromResult(AkkaStreamSubscriptions.Open(
-            BowireAkkaExtensionProvider.Instance.Apply(ext), service, method, jsonMessages, Stream));
+            ext, BowireAkkaExtensionProvider.Instance.Apply(ext), service, method, jsonMessages, Stream));
+    }
+
+    /// <summary>
+    /// #142 — a tap request may name nodes, as the remote tap's does (a
+    /// topology node's "Tap its actors" action). The embedded tap is this
+    /// node's own: a request naming only other nodes gets one frame that says
+    /// so, never this node's messages under another node's name. Null when
+    /// the request names no node or names this one.
+    /// </summary>
+    internal static string? OtherNodesOnly(ExtendedActorSystem system, List<string> jsonMessages)
+    {
+        var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : null;
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        List<string> nodes;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            nodes = RequestBody.Strings(doc.RootElement, "nodes");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        var self = system.Provider.DefaultAddress.ToString();
+        if (nodes.Count == 0 || nodes.Contains(self, StringComparer.Ordinal)) return null;
+        return BowireStreamErrorEnvelope.Frame(BowireStreamErrorKinds.NotConfigured,
+            $"This tap shows {self}'s own actors; {string.Join(", ", nodes)} is another node. Tap it with the bowire CLI over the remote tap (Kuestenlogik.Bowire.Protocol.Akka.Remote).");
     }
 
     /// <summary>

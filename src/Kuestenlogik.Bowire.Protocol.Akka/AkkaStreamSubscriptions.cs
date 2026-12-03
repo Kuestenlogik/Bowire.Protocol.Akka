@@ -4,6 +4,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
+using Akka.Actor;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka;
 
@@ -20,12 +21,14 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 internal static class AkkaStreamSubscriptions
 {
     internal static IBowireStreamSubscription Open(
-        BowireAkkaExtension extension, string service, string method, List<string> jsonMessages,
+        ExtendedActorSystem system, BowireAkkaExtension extension, string service, string method, List<string> jsonMessages,
         Func<CancellationToken, IAsyncEnumerable<string>> fallback)
     {
         if (string.Equals(service, BowireAkkaProtocol.TapServiceName, StringComparison.Ordinal)
             && string.Equals(method, BowireAkkaProtocol.MonitorMethodName, StringComparison.Ordinal))
         {
+            if (BowireAkkaProtocol.OtherNodesOnly(system, jsonMessages) is { } elsewhere)
+                return new Registered(_ => Once(elsewhere), () => { });
             var reader = extension.Subscribe(BowireAkkaProtocol.ReadMonitorRequest(jsonMessages),
                 BowireAkkaProtocol.ReadPayloadFormat(jsonMessages), BowireAkkaProtocol.ReadTimings(jsonMessages), out var token);
             return new Registered(ct => Read(reader, m => JsonSerializer.Serialize(m, TapJson.Default.TappedMessage), ct),

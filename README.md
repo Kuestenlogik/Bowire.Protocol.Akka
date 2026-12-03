@@ -412,6 +412,14 @@ builder.Services.AddBowireAkkaCluster();
 
 In the workbench, a `Cluster/Members` answer comes with the **Cluster members** view (#127): a row per node with its status, roles and app version, the node answering, the leader and the role leaders marked, unreachable nodes highlighted. It follows `Cluster/Events` and reads the members again on every change, so it shows the cluster's own state as it moves.
 
+Both methods also answer a top-level `topology` (#142), which Bowire's **Topology** view draws as a graph when the host loads `Kuestenlogik.Bowire.Topology`:
+
+- a node per member, with its status (up, joining, leaving, down, or unreachable from the answering node), its roles, and the answering node, the leader and the role leaders marked as roles; the address, status and app version as its detail;
+- an edge from the answering node to every other member, unreachable where it cannot reach it. Akka.NET publishes only what this node observes, so the graph is this node's view;
+- on each node a **Tap its actors** action, which opens `Tap/MonitorMessages` with that node in `nodes`. Over the remote tap that is the node's own message stream; the embedded tap shows only its own node, and for another node it answers with one frame that says so.
+
+`Cluster/Events` carries the members after each change in every frame, so the graph follows the cluster as it moves.
+
 The same package adds a `Sharding` service for the entity types this node runs sharding for:
 
 - **`Sharding/Regions`** — which node holds which shard of each type, how many entities each shard has, the shards a region failed to start, and whether entities are remembered (`akka.cluster.sharding.remember-entities`). `{ "entityIds": true }` also lists the entity ids of this node's shards; `typeNames` narrows it to some types.

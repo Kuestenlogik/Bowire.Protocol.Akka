@@ -136,11 +136,14 @@ internal static class ClusterMethods
         var roleLeaders = state.AllRoles
             .Order(StringComparer.Ordinal)
             .ToDictionary(role => role, role => state.RoleLeader(role)?.ToString(), StringComparer.Ordinal);
+        var self = cluster.SelfAddress.ToString();
+        var leader = state.Leader?.ToString();
         var answer = new ClusterState(
-            Self: cluster.SelfAddress.ToString(),
-            Leader: state.Leader?.ToString(),
+            Self: self,
+            Leader: leader,
             RoleLeaders: roleLeaders,
-            Members: members);
+            Members: members,
+            Topology: ClusterTopology.Of(self, leader, roleLeaders, members));
         return new InvokeResult(
             Response: JsonSerializer.Serialize(answer, ClusterJson.Default.ClusterState),
             DurationMs: 0,
@@ -201,6 +204,10 @@ internal sealed class ClusterEventForwarder : ReceiveActor
     {
         bool Wanted(Member m) => roles.Count == 0 || m.Roles.Any(roles.Contains);
         static string Now() => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        var cluster = global::Akka.Cluster.Cluster.Get(Context.System);
+        // #142 — every frame also carries the members after the change.
+        void Write(string kind, ClusterMember? member, string? leader, string? role) =>
+            writer.TryWrite(new ClusterEventFrame(kind, member, leader, role, Now(), ClusterTopology.Now(cluster, Wanted)));
 
         // With InitialStateAsSnapshot the current state arrives first; a
         // stream of changes only has no use for it.
@@ -208,24 +215,24 @@ internal sealed class ClusterEventForwarder : ReceiveActor
         Receive<ClusterEvent.IMemberEvent>(e =>
         {
             if (!Wanted(e.Member)) return;
-            writer.TryWrite(new ClusterEventFrame(Kind(e), ClusterMethods.ToMember(e.Member, reachable: true), null, null, Now()));
+            Write(Kind(e), ClusterMethods.ToMember(e.Member, reachable: true), null, null);
         });
         Receive<ClusterEvent.UnreachableMember>(e =>
         {
             if (Wanted(e.Member))
-                writer.TryWrite(new ClusterEventFrame("unreachable", ClusterMethods.ToMember(e.Member, reachable: false), null, null, Now()));
+                Write("unreachable", ClusterMethods.ToMember(e.Member, reachable: false), null, null);
         });
         Receive<ClusterEvent.ReachableMember>(e =>
         {
             if (Wanted(e.Member))
-                writer.TryWrite(new ClusterEventFrame("reachable", ClusterMethods.ToMember(e.Member, reachable: true), null, null, Now()));
+                Write("reachable", ClusterMethods.ToMember(e.Member, reachable: true), null, null);
         });
         Receive<ClusterEvent.LeaderChanged>(e =>
-            writer.TryWrite(new ClusterEventFrame("leader-changed", null, e.Leader?.ToString(), null, Now())));
+            Write("leader-changed", null, e.Leader?.ToString(), null));
         Receive<ClusterEvent.RoleLeaderChanged>(e =>
         {
             if (roles.Count == 0 || roles.Contains(e.Role))
-                writer.TryWrite(new ClusterEventFrame("role-leader-changed", null, e.Leader?.ToString(), e.Role, Now()));
+                Write("role-leader-changed", null, e.Leader?.ToString(), e.Role);
         });
     }
 
