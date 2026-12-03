@@ -41,6 +41,11 @@ public sealed class TapReplayTests
         var arrivals = new ConcurrentQueue<object>();
         var dock1 = system.ActorOf(Props.Create(() => new Collector(arrivals)), "dock-1");
         var dock2 = system.ActorOf(Props.Create(() => new Collector(arrivals)), "dock-2");
+        // An actor still starting buffers its messages and moves them into its
+        // mailbox once started, which is when the tap sees them: wait until
+        // both run, so the tap records the messages in the order they are told.
+        await Task.WhenAll(dock1.Ask<ActorIdentity>(new Identify(null), cancellationToken: Ct),
+            dock2.Ask<ActorIdentity>(new Identify(null), cancellationToken: Ct));
         const string request = """{ "paths": ["/user/dock-*"], "payloadFormat": "properties" }""";
 
         var frames = new List<BowireRecordingFrame>();
@@ -99,8 +104,13 @@ public sealed class TapReplayTests
         Assert.True(outcome.Completed, outcome.Error);
         Assert.Equal(3, outcome.Sent);
         Assert.Equal(0, skipped);
+        // Sent in the recorded order; each actor receives its messages in that
+        // order. Two actors handle theirs concurrently, so no order across them.
+        Assert.Equal(["/user/dock-1", "/user/dock-2", "/user/dock-1"],
+            sends.Select(s => JsonDocument.Parse(s.Body).RootElement.GetProperty("path").GetString()));
         await all.Task.WaitAsync(Ct);
-        Assert.Equal<object>(["dock-1: berth 4 free", "dock-2: " + new Berth(4, "Nordstern"), "dock-1: berth 4 taken"], [.. arrivals]);
+        Assert.Equal<object>(["dock-1: berth 4 free", "dock-1: berth 4 taken"], [.. arrivals.Where(a => a.ToString()!.StartsWith("dock-1", StringComparison.Ordinal))]);
+        Assert.Equal<object>(["dock-2: " + new Berth(4, "Nordstern")], [.. arrivals.Where(a => a.ToString()!.StartsWith("dock-2", StringComparison.Ordinal))]);
     }
 
     [Fact]
