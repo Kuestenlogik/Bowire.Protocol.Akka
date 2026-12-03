@@ -319,6 +319,28 @@ With Tell allowed, discovery also lists a **Tell** service. Each allowed type is
 
 `Tap/Types` lists the message types the tap has seen while somebody watched, how often, and whether Tell allows each. That shows what flows through the system even where nothing may be sent.
 
+### Holding a flow step to the messages it causes
+
+A Bowire flow step can expect frames on a stream after its call (Bowire 2.13). With Akka, that means the step Tells one actor, and the expectation waits for the message another actor receives in turn. The flow subscribes to the stream before the step. The plugin confirms the subscription once its reader is registered with the actor system, so a message the step causes is never missed. This holds for `Tap/MonitorMessages`, `Lifecycle/Events` and `Log/Events`. Sampled streams such as `Tap/Throughput` start reading at once.
+
+```json
+{
+  "service": "Tell", "method": "String",
+  "body": "{ \"path\": \"/user/dock\", \"message\": \"berth 4\" }",
+  "stream": {
+    "service": "Tap", "method": "MonitorMessages",
+    "body": "{ \"paths\": [\"/user/crane\"] }",
+    "match": [
+      { "kind": "body-path", "target": "Recipient", "operator": "contains", "expected": "/user/crane" },
+      { "kind": "body-path", "target": "Payload", "operator": "contains", "expected": "berth 4" }
+    ],
+    "timeoutMs": 5000
+  }
+}
+```
+
+The tap's frames carry `Recipient`, `Sender`, `MessageType`, `Payload` and `Timestamp`, as in the stream pane. `bowire test` reports the expectation with the step, naming the stream.
+
 ### Letting an agent ask (MCP)
 
 An agent looking into "why do dead letters pile up?" or "which actor is the bottleneck?" can use the same views as a person in the workbench. Bowire's MCP adapter offers the plugin's methods as MCP tools, each with the typed request of its form. Add the package `Kuestenlogik.Bowire.Protocol.Mcp` and point the adapter at the embedded system:

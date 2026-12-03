@@ -13,6 +13,7 @@
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Kuestenlogik.Bowire" />
     <PackageReference Include="Kuestenlogik.Bowire.Protocol.Mcp" />
+    <PackageReference Include="Kuestenlogik.Bowire.Flows" />
     <PackageReference Include="ModelContextProtocol" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
   </ItemGroup>

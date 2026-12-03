@@ -21,7 +21,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// </para>
 /// </summary>
 public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Kuestenlogik.Bowire.Semantics.IBowireSchemaHints,
-    Kuestenlogik.Bowire.Security.IBowireSecurityChecks
+    Kuestenlogik.Bowire.Security.IBowireSecurityChecks, IBowireStreamSubscriber
 {
     /// <inheritdoc />
     public BowireManualEntryForm DescribeManualEntry() => AkkaManualEntry.Embedded;
@@ -410,6 +410,25 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         {
             extension.Unsubscribe(token);
         }
+    }
+
+    /// <summary>
+    /// #139 — a stream as a subscription for a flow's stream expectation:
+    /// for the actor tap, lifecycle events and the log the reader is
+    /// registered with the actor system when this returns, so a message the
+    /// flow's step causes is not missed. Other streams start at once.
+    /// </summary>
+    public Task<IBowireStreamSubscription> SubscribeAsync(
+        string serverUrl, string service, string method, List<string> jsonMessages,
+        Dictionary<string, string>? metadata = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        IAsyncEnumerable<string> Stream(CancellationToken life) =>
+            InvokeStreamAsync(serverUrl, service, method, jsonMessages, false, metadata, life);
+        if (_system is not ExtendedActorSystem ext || _contributions.Any(c => c.Offers(service)))
+            return Task.FromResult(AkkaStreamSubscriptions.Pumped(Stream));
+        return Task.FromResult(AkkaStreamSubscriptions.Open(
+            BowireAkkaExtensionProvider.Instance.Apply(ext), service, method, jsonMessages, Stream));
     }
 
     /// <summary>

@@ -42,8 +42,9 @@ Version numbers are the published NuGet package versions of
   and AOT hosts (#120), serialization diagnostics (#118), routers, dispatchers
   and the scheduler (#108), stashing actors on the tap (#138), the
   Akka.Persistence inspector (#106) and Akka.Streams islands, stages and
-  meters (#107) and security checks for the OWASP scan (#110, on Bowire
-  2.13) so far.
+  meters (#107), security checks for the OWASP scan (#110, on Bowire
+  2.13) and the tap confirming its subscription for flow expectations
+  (#139) so far.
 
 ---
 
