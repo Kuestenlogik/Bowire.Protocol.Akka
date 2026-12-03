@@ -341,6 +341,15 @@ A Bowire flow step can expect frames on a stream after its call (Bowire 2.13). W
 
 The tap's frames carry `Recipient`, `Sender`, `MessageType`, `Payload` and `Timestamp`, as in the stream pane. `bowire test` reports the expectation with the step, naming the stream.
 
+### Replaying a recorded tap
+
+A recording of `Tap/MonitorMessages` plays back into an actor system as a Bowire flow's **Replay** step (Bowire 2.13). Each recorded message is told again to its recipient, an ask is asked again, at the recorded pace or as fast as possible, and into this system or another one. That reproduces the exact sequence of messages that led to a bug.
+
+Every send goes through the host's Tell policy. The first send the policy refuses stops the playback, and the step names that send and the policy's reason.
+
+- Record with `"payloadFormat": "properties"` in the MonitorMessages request. A string message is its own payload. Any other type is rebuilt from the frame's structured payload, so the recipient gets the same message type with the same values.
+- Not sent again: dead letters, the processed-timing events, replies (they went to an ask's temporary actor), messages leaving for another node, recipients outside `/user`, and messages of another type recorded without a structured payload. The step counts these as skipped.
+
 ### Letting an agent ask (MCP)
 
 An agent looking into "why do dead letters pile up?" or "which actor is the bottleneck?" can use the same views as a person in the workbench. Bowire's MCP adapter offers the plugin's methods as MCP tools, each with the typed request of its form. Add the package `Kuestenlogik.Bowire.Protocol.Mcp` and point the adapter at the embedded system:

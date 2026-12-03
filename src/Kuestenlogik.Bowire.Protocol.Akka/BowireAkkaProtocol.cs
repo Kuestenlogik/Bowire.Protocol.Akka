@@ -21,7 +21,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka;
 /// </para>
 /// </summary>
 public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Kuestenlogik.Bowire.Semantics.IBowireSchemaHints,
-    Kuestenlogik.Bowire.Security.IBowireSecurityChecks, IBowireStreamSubscriber
+    Kuestenlogik.Bowire.Security.IBowireSecurityChecks, IBowireStreamSubscriber, IBowireFrameSend
 {
     /// <inheritdoc />
     public BowireManualEntryForm DescribeManualEntry() => AkkaManualEntry.Embedded;
@@ -411,6 +411,14 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             extension.Unsubscribe(token);
         }
     }
+
+    /// <summary>
+    /// #140 — a recorded tap frame as the Tell (or Ask) that reproduces it,
+    /// for a flow's Replay step; null for a frame that is not a message one
+    /// of this system's actors received, or whose payload cannot be rebuilt.
+    /// </summary>
+    public BowireFrameSend? SendFor(string service, string method, string frameJson) =>
+        AkkaFrameSend.For(service, method, frameJson);
 
     /// <summary>
     /// #139 — a stream as a subscription for a flow's stream expectation:
