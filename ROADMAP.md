@@ -44,7 +44,8 @@ Version numbers are the published NuGet package versions of
   Akka.Persistence inspector (#106) and Akka.Streams islands, stages and
   meters (#107), security checks for the OWASP scan (#110, on Bowire
   2.13) and the tap confirming its subscription for flow expectations
-  (#139), and replaying a recorded tap (#140) so far.
+  (#139), replaying a recorded tap (#140), and trace context in tapped messages
+  (#141) so far.
 
 ---
 

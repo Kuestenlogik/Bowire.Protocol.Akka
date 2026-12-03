@@ -39,10 +39,14 @@ internal sealed class BowireTellChannel : IBowireChannel
     private int _sent;
     private bool _closed;
 
-    public BowireTellChannel(ExtendedActorSystem system, BowireAkkaExtension extension)
+    // #141 — the channel's call metadata: each tell runs inside its trace.
+    private readonly Dictionary<string, string>? _metadata;
+
+    public BowireTellChannel(ExtendedActorSystem system, BowireAkkaExtension extension, Dictionary<string, string>? metadata = null)
     {
         _system = system;
         _extension = extension;
+        _metadata = metadata;
         Id = Guid.NewGuid().ToString("N");
         _replyTo = system.SystemActorOf(Props.Create(() => new ReplyCollector(system, _responses.Writer)), $"bowire-tell-{Id}");
     }
@@ -64,7 +68,10 @@ internal sealed class BowireTellChannel : IBowireChannel
             return Task.FromResult(false);
         }
         _extension.AuditTell(target);
-        target.Selection.Tell(target.Message, _replyTo);
+        using (AkkaTraceContext.Begin(_metadata))
+        {
+            target.Selection.Tell(target.Message, _replyTo);
+        }
         Interlocked.Increment(ref _sent);
         return Task.FromResult(true);
     }

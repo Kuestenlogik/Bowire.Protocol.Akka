@@ -174,7 +174,8 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
             return new InvokeResult(null, 0, "InvalidArgument", new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = "Not a contact point: " + serverUrl });
         // #117 — run in the host by its plugin; only the result crosses.
         var answer = await Connect(contact).Client.Ask<RemoteInvoked>(
-            new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteInvoke(service, method, jsonMessages ?? [])),
+            new ClusterClient.Send(BowireRemoteTap.RelayPath, new RemoteInvoke(service, method, jsonMessages ?? [],
+                Kuestenlogik.Bowire.Tracing.BowireTraceContext.Find(metadata))),
             InvokeTimeout, ct).ConfigureAwait(false);
         return new InvokeResult(answer.Response, answer.DurationMs, answer.Status,
             new Dictionary<string, string>(answer.Metadata, StringComparer.Ordinal));
@@ -239,6 +240,7 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
                         {
                             Direction = m.Direction,
                             SenderNode = m.SenderNode,
+                            TraceParent = m.TraceParent,
                         })!.AsObject();
                         frame["node"] = t.Node;
                         yield return frame.ToJsonString();

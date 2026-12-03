@@ -84,6 +84,16 @@ public sealed record TappedMessage(
     /// <summary>The node a message came from, when its sender lives on another node (#130); null for a local sender.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SenderNode { get; init; }
+
+    /// <summary>
+    /// The W3C trace context the message was sent in (#141): the sender's
+    /// <see cref="System.Diagnostics.Activity.Current"/> when it was enqueued,
+    /// as OpenTelemetry or Phobos instrumentation keeps it. Named as Bowire's
+    /// timeline reads it; null outside a traced send.
+    /// </summary>
+    [JsonPropertyName("traceparent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TraceParent { get; init; }
 }
 
 /// <summary>Which way a tapped message goes, as <see cref="TappedMessage.Direction"/> names it (#130).</summary>

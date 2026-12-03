@@ -38,7 +38,8 @@ public sealed record RemoteTapAlive(string SubscriptionId);
 /// The structured payload travels as JSON text; the receiving side parses it
 /// back. <paramref name="Direction"/> and <paramref name="SenderNode"/> are the
 /// tap's own (#130): a message leaving the node, and the node an arriving
-/// message came from.
+/// message came from. <paramref name="TraceParent"/> is the W3C trace context
+/// the message was sent in (#141); a relay without it sends none.
 /// </remarks>
 public sealed record RemoteTapped(
     string SubscriptionId,
@@ -50,7 +51,8 @@ public sealed record RemoteTapped(
     bool IsDeadLetter,
     string? PayloadJson,
     string? Direction = null,
-    string? SenderNode = null);
+    string? SenderNode = null,
+    string? TraceParent = null);
 
 // ---- #117: every method of the host's plugin over the relay ----
 
@@ -61,7 +63,11 @@ public sealed record RemoteDiscover;
 public sealed record RemoteDiscovered(string ServicesJson);
 
 /// <summary>A unary call of one of the host's methods, run in the host.</summary>
-public sealed record RemoteInvoke(string Service, string Method, IReadOnlyList<string> Messages);
+/// <param name="Service">The host plugin's service.</param>
+/// <param name="Method">The method of that service.</param>
+/// <param name="Messages">The request bodies, as the workbench sends them.</param>
+/// <param name="TraceParent">The client's call's W3C trace context (#141): the host's plugin runs the call inside it. A client without it sends none.</param>
+public sealed record RemoteInvoke(string Service, string Method, IReadOnlyList<string> Messages, string? TraceParent = null);
 
 /// <summary>What a unary call came to, from the host.</summary>
 public sealed record RemoteInvoked(string Status, string? Response, long DurationMs, IReadOnlyDictionary<string, string> Metadata);

@@ -576,6 +576,8 @@ public sealed class BowireAkkaExtension : IExtension
             Role = correlation is null ? null : AskRoles.Ask,
             // A sender with a host lives on another node (#130).
             SenderNode = senderAddress is { HasGlobalScope: true } ? senderAddress.ToString() : null,
+            // Enqueue runs on the sender's thread, inside its activity (#141).
+            TraceParent = AkkaTraceContext.Current(),
         }, msg);
     }
 
@@ -635,6 +637,7 @@ public sealed class BowireAkkaExtension : IExtension
             Timestamp: DateTime.UtcNow)
         {
             Direction = TapDirections.Sent,
+            TraceParent = AkkaTraceContext.Current(),
         }, message);
     }
 

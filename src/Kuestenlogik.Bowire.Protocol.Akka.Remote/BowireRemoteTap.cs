@@ -139,7 +139,10 @@ public static class BowireRemoteTap
                         0, new Dictionary<string, string>(StringComparer.Ordinal)));
                     return;
                 }
-                plugin.InvokeAsync("", i.Service, i.Method, [.. i.Messages], false).ContinueWith(t => t.IsCompletedSuccessfully
+                // #141 — the client's trace goes on into the host's plugin.
+                var metadata = i.TraceParent is null ? null
+                    : new Dictionary<string, string>(StringComparer.Ordinal) { [Kuestenlogik.Bowire.Tracing.BowireTraceContext.HeaderName] = i.TraceParent };
+                plugin.InvokeAsync("", i.Service, i.Method, [.. i.Messages], false, metadata).ContinueWith(t => t.IsCompletedSuccessfully
                     ? new RemoteInvoked(t.Result.Status, t.Result.Response, t.Result.DurationMs, t.Result.Metadata)
                     : new RemoteInvoked("Error", JsonSerializer.Serialize(new { reason = t.Exception?.GetBaseException().Message }), 0,
                         new Dictionary<string, string>(StringComparer.Ordinal)),
@@ -251,7 +254,7 @@ public static class BowireRemoteTap
             {
                 var m = t.Message;
                 var tapped = new RemoteTapped(_id, m.Recipient, m.Sender, m.MessageType, m.Payload, m.Timestamp,
-                    m.IsDeadLetter, m.PayloadJson?.GetRawText(), m.Direction, m.SenderNode);
+                    m.IsDeadLetter, m.PayloadJson?.GetRawText(), m.Direction, m.SenderNode, m.TraceParent);
                 _client.Tell(_node is null ? tapped : new RemoteNodeTapped(_node, tapped));
                 _lastSent = DateTime.UtcNow;
             });

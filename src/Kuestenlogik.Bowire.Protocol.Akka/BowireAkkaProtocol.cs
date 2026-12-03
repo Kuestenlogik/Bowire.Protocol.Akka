@@ -230,10 +230,21 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
     }
 
     /// <inheritdoc />
-    public Task<InvokeResult> InvokeAsync(
+    public async Task<InvokeResult> InvokeAsync(
         string serverUrl, string service, string method,
         List<string> jsonMessages, bool showInternalServices,
         Dictionary<string, string>? metadata = null, CancellationToken ct = default)
+    {
+        // #141 — a send runs inside the call's trace, where the host's
+        // instrumentation and the tap read it. An async method, so the
+        // activity never leaks into the caller's context.
+        using var trace = AkkaTraceContext.Begin(metadata);
+        return await InvokeCoreAsync(serverUrl, service, method, jsonMessages, metadata, ct).ConfigureAwait(false);
+    }
+
+    private Task<InvokeResult> InvokeCoreAsync(
+        string serverUrl, string service, string method,
+        List<string> jsonMessages, Dictionary<string, string>? metadata, CancellationToken ct)
     {
         if (string.Equals(service, TellServiceName, StringComparison.Ordinal))
             return TellTypedAsync(method, jsonMessages, ct);
@@ -876,6 +887,6 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         {
             return Task.FromResult<IBowireChannel?>(null);
         }
-        return Task.FromResult<IBowireChannel?>(new BowireTellChannel(ext, BowireAkkaExtensionProvider.Instance.Apply(ext)));
+        return Task.FromResult<IBowireChannel?>(new BowireTellChannel(ext, BowireAkkaExtensionProvider.Instance.Apply(ext), metadata));
     }
 }
