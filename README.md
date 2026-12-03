@@ -390,7 +390,7 @@ The plugin brings its own checks to Bowire's OWASP scan (`bowire scan`, or the w
 |---|---|---|
 | `REMOTING-NO-TLS` | the provider is `remote` or `cluster` and `akka.remote.dot-netty.tcp.enable-ssl` is off. The severity is high when the system listens beyond loopback, low when it listens only on loopback | API8:2023, CWE-319 |
 | `RECEPTIONIST-OPEN` | a ClusterClient receptionist runs, and remoting is reachable from the network without TLS | API8:2023, CWE-306 |
-| `REMOTE-TAP-UNTRUSTED` | Bowire's remote tap (`EnableBowireRemoteTap`) runs on such a transport. The severity is critical when `bowire.akka.remote-tap.allow-tell = on` | API8:2023, CWE-319 |
+| `REMOTE-TAP-UNTRUSTED` | Bowire's remote tap (`EnableBowireRemoteTap`) runs on such a transport. The severity is critical when `bowire.akka.remote-tap.allow-tell = on` or `bowire.akka.cluster.allow-down = on` | API8:2023, CWE-319 |
 | `TELL-POLICY-WIDE` | a Tell path pattern reaches every user actor (`/user/*`) or system actors (`*`, `/*`), or a message type is `object`, abstract or an interface | API5:2023, CWE-284 |
 
 The checks run when the plugin sits in a host with an actor system, and the scan's target is `akka://…`, `akka.tcp://…` or empty. For a target of another protocol they answer nothing.
@@ -407,8 +407,15 @@ dotnet add package Kuestenlogik.Bowire.Protocol.Akka.Cluster
 builder.Services.AddBowireAkkaCluster();
 ```
 
-- **`Cluster/Members`** — every member as this node sees it: address, roles, status (`joining`, `up`, `weakly-up`, `leaving`, `exiting`, `down`, `removed`), whether this node can reach it, and its app version; the leader and the leader of each role. `{ "roles": ["office"] }` narrows it to members with one of the roles.
-- **`Cluster/Events`** — members joining, coming up, leaving, exiting, being downed and removed, becoming unreachable and reachable again, and leader and role leader changes, as they happen. It starts with the current members as events; `{ "initialState": false }` follows changes only.
+- **`Cluster/Members`** — every member as this node sees it: address, roles, status (`joining`, `up`, `weakly-up`, `leaving`, `exiting`, `down`, `removed`), whether this node can reach it, and its app version; the leader and the leader of each role. `{ "roles": ["office"] }` narrows it to members with one of the roles, `{ "nodes": ["akka.tcp://Harbor@10.0.0.5:4053"] }` to members at these addresses.
+- **`Cluster/Events`** — members joining, coming up, leaving, exiting, being downed and removed, becoming unreachable and reachable again, and leader and role leader changes, as they happen. It starts with the current members as events; `{ "initialState": false }` follows changes only. `roles` and `nodes` narrow it as for `Members`; with `nodes`, a leader change comes through when the new leader is one of them.
+- **`Cluster/Down`** — mark a member down, for a node that is gone for good while the split-brain resolver has not decided: `{ "address": "akka.tcp://Harbor@10.0.0.5:4053" }`. Off unless the host allows it:
+
+  ```hocon
+  bowire.akka.cluster.allow-down = on
+  ```
+
+  The node answering does not down itself from here. Every downing leaves a warning in the host's log (`Bowire: the workbench downed … (it was up).`). Over the remote tap the host's setting decides as well, and the security checks rate an untrusted remote tap critical while downing is allowed (`REMOTE-TAP-UNTRUSTED`).
 
 In the workbench, a `Cluster/Members` answer comes with the **Cluster members** view (#127): a row per node with its status, roles and app version, the node answering, the leader and the role leaders marked, unreachable nodes highlighted. It follows `Cluster/Events` and reads the members again on every change, so it shows the cluster's own state as it moves.
 
@@ -416,7 +423,8 @@ Both methods also answer a top-level `topology` (#142), which Bowire's **Topolog
 
 - a node per member, with its status (up, joining, leaving, down, or unreachable from the answering node), its roles, and the answering node, the leader and the role leaders marked as roles; the address, status and app version as its detail;
 - an edge from the answering node to every other member, unreachable where it cannot reach it. Akka.NET publishes only what this node observes, so the graph is this node's view;
-- on each node a **Tap its actors** action, which opens `Tap/MonitorMessages` with that node in `nodes`. Over the remote tap that is the node's own message stream; the embedded tap shows only its own node, and for another node it answers with one frame that says so.
+- on each node the actions **Watch its events**, which opens `Cluster/Events` with that node in `nodes`, and **Tap its actors**, which opens `Tap/MonitorMessages` with that node in `nodes`. Over the remote tap that is the node's own message stream; the embedded tap shows only its own node, and for another node it answers with one frame that says so;
+- on every node but the answering one a **Down it** action, which opens `Cluster/Down` for it, while the host allows downing (#149). Like every action it only fills in the request: you run it.
 
 `Cluster/Events` carries the members after each change in every frame, so the graph follows the cluster as it moves.
 

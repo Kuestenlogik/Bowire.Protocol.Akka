@@ -136,7 +136,7 @@ public sealed class SecurityChecksTests
         var open = AkkaSecurityChecks.Transport.Of(
             ConfigurationFactory.ParseString("akka.remote.dot-netty.tcp { hostname = \"10.0.0.5\", port = 4053 }"), Cluster);
 
-        var results = AkkaSecurityChecks.Evaluate(open, receptionistRuns: true, remoteTapRuns: true, allowTell: true, policy: null);
+        var results = AkkaSecurityChecks.Evaluate(open, receptionistRuns: true, remoteTapRuns: true, allowTell: true, allowDown: false, policy: null);
 
         var remoting = Check(results, "REMOTING-NO-TLS");
         Assert.Equal(BowireSecurityCheckStatus.Vulnerable, remoting.Status);
@@ -159,10 +159,21 @@ public sealed class SecurityChecksTests
     public void The_Remote_Tap_Without_Sending_Is_High_Not_Critical()
     {
         var open = AkkaSecurityChecks.Transport.Of(ConfigurationFactory.ParseString("akka.remote.dot-netty.tcp { port = 4053 }"), Cluster);
-        var tap = Check(AkkaSecurityChecks.Evaluate(open, false, true, allowTell: false, null), "REMOTE-TAP-UNTRUSTED");
+        var tap = Check(AkkaSecurityChecks.Evaluate(open, false, true, allowTell: false, allowDown: false, null), "REMOTE-TAP-UNTRUSTED");
         Assert.Equal("high", tap.Severity);
         Assert.Contains("all interfaces:4053", tap.Detail, StringComparison.Ordinal);
         Assert.DoesNotContain("allow-tell", tap.Remediation, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_Remote_Tap_With_Downing_Allowed_Is_Critical_And_Says_Why()
+    {
+        var open = AkkaSecurityChecks.Transport.Of(ConfigurationFactory.ParseString("akka.remote.dot-netty.tcp { port = 4053 }"), Cluster);
+        var tap = Check(AkkaSecurityChecks.Evaluate(open, false, true, allowTell: false, allowDown: true, null), "REMOTE-TAP-UNTRUSTED");
+        Assert.Equal("critical", tap.Severity);
+        Assert.Contains("down cluster members (bowire.akka.cluster.allow-down = on)", tap.Detail, StringComparison.Ordinal);
+        Assert.Contains("bowire.akka.cluster.allow-down off", tap.Remediation, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-tell", tap.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -171,7 +182,7 @@ public sealed class SecurityChecksTests
         var tls = AkkaSecurityChecks.Transport.Of(
             ConfigurationFactory.ParseString("akka.remote.dot-netty.tcp { hostname = \"10.0.0.5\", enable-ssl = on }"), Cluster);
 
-        var results = AkkaSecurityChecks.Evaluate(tls, true, true, true, null);
+        var results = AkkaSecurityChecks.Evaluate(tls, true, true, true, true, null);
 
         Assert.All(results, r => Assert.Equal(BowireSecurityCheckStatus.Safe, r.Status));
         Assert.Contains("over TLS only", Check(results, "REMOTE-TAP-UNTRUSTED").Detail, StringComparison.Ordinal);

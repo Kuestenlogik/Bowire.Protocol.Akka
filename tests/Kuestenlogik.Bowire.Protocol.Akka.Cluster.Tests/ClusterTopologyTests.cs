@@ -86,10 +86,15 @@ public sealed class ClusterTopologyTests : IAsyncLifetime
         Assert.Equal(Address(b), edge.GetProperty("to").GetString());
         Assert.Equal(BowireTopologyStatus.Up, edge.GetProperty("status").GetString());
 
-        var action = Assert.Single(nodes[Address(b)].GetProperty("actions").EnumerateArray());
-        Assert.Equal("Tap", action.GetProperty("service").GetString());
-        Assert.Equal("MonitorMessages", action.GetProperty("method").GetString());
-        Assert.Equal(Address(b), JsonDocument.Parse(action.GetProperty("body").GetString()!).RootElement.GetProperty("nodes")[0].GetString());
+        // The host does not allow downing: watch and tap only.
+        var actions = nodes[Address(b)].GetProperty("actions").EnumerateArray().ToDictionary(x => x.GetProperty("label").GetString()!);
+        Assert.Equal(["Tap its actors", "Watch its events"], actions.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("Tap", actions["Tap its actors"].GetProperty("service").GetString());
+        Assert.Equal("MonitorMessages", actions["Tap its actors"].GetProperty("method").GetString());
+        Assert.Equal("Cluster", actions["Watch its events"].GetProperty("service").GetString());
+        Assert.Equal("Events", actions["Watch its events"].GetProperty("method").GetString());
+        Assert.All(actions.Values, x =>
+            Assert.Equal(Address(b), JsonDocument.Parse(x.GetProperty("body").GetString()!).RootElement.GetProperty("nodes")[0].GetString()));
     }
 
     [Fact]
@@ -116,7 +121,7 @@ public sealed class ClusterTopologyTests : IAsyncLifetime
             new ClusterMember(self, [], "up", true, "1.4.0"),
             new ClusterMember(lost, ["office"], "up", false, null),
             new ClusterMember(leaving, [], "leaving", true, null),
-        ]);
+        ], allowDown: false);
 
         var nodes = topology.Nodes.ToDictionary(n => n.Id);
         Assert.Equal(BowireTopologyStatus.Unreachable, nodes[lost].Status);
@@ -126,6 +131,63 @@ public sealed class ClusterTopologyTests : IAsyncLifetime
         Assert.Equal(BowireTopologyStatus.Unreachable, Assert.Single(topology.Edges!, e => e.To == lost).Status);
         Assert.Equal(BowireTopologyStatus.Up, Assert.Single(topology.Edges!, e => e.To == leaving).Status);
         Assert.DoesNotContain(topology.Edges!, e => e.To == self);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Down_Is_Offered_On_The_Other_Nodes_Only_Where_The_Host_Allows_It(bool allowDown)
+    {
+        const string self = "akka.tcp://Quay@10.0.0.1:4053";
+        const string other = "akka.tcp://Quay@10.0.0.2:4053";
+        var topology = ClusterTopology.Of(self, self, new Dictionary<string, string?>(),
+            [new ClusterMember(self, [], "up", true, null), new ClusterMember(other, [], "up", false, null)], allowDown);
+
+        var nodes = topology.Nodes.ToDictionary(n => n.Id);
+        Assert.DoesNotContain(nodes[self].Actions!, a => a.Method == ClusterDown.MethodName);
+        var down = nodes[other].Actions!.SingleOrDefault(a => a.Method == ClusterDown.MethodName);
+        if (!allowDown)
+        {
+            Assert.Null(down);
+            return;
+        }
+        Assert.NotNull(down);
+        Assert.Equal("Down it", down.Label);
+        Assert.Equal("Cluster", down.Service);
+        Assert.Equal(other, JsonDocument.Parse(down.Body!).RootElement.GetProperty("address").GetString());
+    }
+
+    [Fact]
+    public async Task Events_And_Members_Narrowed_To_A_Node_Show_That_Node_Only()
+    {
+        var a = await Node("dock");
+        var b = await Node("office", seed: a);
+        var c = await Node("office", seed: a);
+        await Converged(a, members: 3);
+        var only = $$"""{ "nodes": [{{JsonSerializer.Serialize(Address(b))}}] }""";
+
+        var members = JsonDocument.Parse(ClusterMethods.Members(a, [only]).Response!).RootElement.GetProperty("members");
+        Assert.Equal(Address(b), Assert.Single(members.EnumerateArray()).GetProperty("address").GetString());
+
+        // The current members come first as events, then B leaving: once B is
+        // removed, every frame about A and C would have come before it.
+        var seen = new List<JsonElement>();
+        await using var frames = ClusterMethods.EventsAsync(a, [only], Ct).GetAsyncEnumerator(Ct);
+        Assert.True(await frames.MoveNextAsync());
+        seen.Add(JsonDocument.Parse(frames.Current).RootElement);
+        await AkkaCluster.Get(b).LeaveAsync(Ct);
+        while (!seen.Any(f => f.GetProperty("kind").GetString() == "removed"))
+        {
+            Assert.True(await frames.MoveNextAsync());
+            seen.Add(JsonDocument.Parse(frames.Current).RootElement);
+        }
+
+        var about = seen.Where(f => f.TryGetProperty("member", out _)).Select(f => f.GetProperty("member").GetProperty("address").GetString()).ToList();
+        Assert.All(about, address => Assert.Equal(Address(b), address));
+        Assert.Contains(seen, f => f.GetProperty("kind").GetString() == "up");
+        Assert.All(seen.Where(f => f.GetProperty("kind").GetString() == "leader-changed"),
+            f => Assert.Equal(Address(b), f.GetProperty("leader").GetString()));
+        _ = c;
     }
 
     [Theory]

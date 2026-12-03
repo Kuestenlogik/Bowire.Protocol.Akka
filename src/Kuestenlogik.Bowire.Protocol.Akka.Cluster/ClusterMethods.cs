@@ -36,7 +36,7 @@ internal static class ClusterMethods
                 FullName: $"{ServiceName}/{MembersMethodName}",
                 ClientStreaming: false,
                 ServerStreaming: false,
-                InputType: new BowireMessageInfo("MembersRequest", $"{ServiceName}.MembersRequest", [RolesField()]),
+                InputType: new BowireMessageInfo("MembersRequest", $"{ServiceName}.MembersRequest", [RolesField(), NodesField(2)]),
                 OutputType: new BowireMessageInfo("ClusterState", $"{ServiceName}.ClusterState", []),
                 MethodType: "Unary")
             {
@@ -54,12 +54,14 @@ internal static class ClusterMethods
                     {
                         Description = "Start with the current members as events (default true); false for changes from now on only.",
                     },
+                    NodesField(3),
                 ]),
                 OutputType: new BowireMessageInfo("ClusterEvent", $"{ServiceName}.ClusterEvent", []),
                 MethodType: "ServerStreaming")
             {
                 Summary = "Members joining, coming up, leaving, exiting and being removed, becoming unreachable and reachable again, and leader changes, as they happen.",
             },
+            ClusterDown.Method(),
         ]);
 
     private static BowireFieldInfo RolesField() =>
@@ -68,29 +70,33 @@ internal static class ClusterMethods
             Description = "Only members with one of these roles; none for all.",
         };
 
+    // #149 — a topology node's "Watch its events" names its node.
+    private static BowireFieldInfo NodesField(int number) =>
+        new("nodes", number, "string", "repeated", IsMap: false, IsRepeated: true, MessageType: null, EnumValues: null)
+        {
+            Description = "Only these members, by address (e.g. akka.tcp://Harbor@10.0.0.5:4053); none for all. A leader change comes through when the new leader is one of them.",
+        };
+
     internal static bool IsCluster(string service) => string.Equals(service, ServiceName, StringComparison.Ordinal);
 
     /// <summary>Whether <paramref name="system"/> runs the cluster provider; Cluster.Get throws on any other.</summary>
     internal static bool RunsCluster(ActorSystem system) =>
         system is ExtendedActorSystem ext && ext.Provider is global::Akka.Cluster.ClusterActorRefProvider;
 
-    internal static (HashSet<string> Roles, bool InitialState) ReadRequest(IReadOnlyList<string> jsonMessages)
+    internal static (ClusterFilter Filter, bool InitialState) ReadRequest(IReadOnlyList<string> jsonMessages)
     {
         var roles = new HashSet<string>(StringComparer.Ordinal);
+        var nodes = new HashSet<string>(StringComparer.Ordinal);
         var initial = true;
         var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : null;
-        if (string.IsNullOrWhiteSpace(body)) return (roles, initial);
+        if (string.IsNullOrWhiteSpace(body)) return (new ClusterFilter(roles, nodes), initial);
         try
         {
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return (roles, initial);
-            if (root.TryGetProperty("roles", out var r))
-            {
-                if (r.ValueKind == JsonValueKind.String) roles.Add(r.GetString()!);
-                else if (r.ValueKind == JsonValueKind.Array)
-                    foreach (var e in r.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String)) roles.Add(e.GetString()!);
-            }
+            if (root.ValueKind != JsonValueKind.Object) return (new ClusterFilter(roles, nodes), initial);
+            AddStrings(root, "roles", roles);
+            AddStrings(root, "nodes", nodes);
             if (root.TryGetProperty("initialState", out var i) && i.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 initial = i.GetBoolean();
         }
@@ -98,10 +104,17 @@ internal static class ClusterMethods
         {
             // A body that is not JSON asks for everything.
         }
-        return (roles, initial);
+        return (new ClusterFilter(roles, nodes), initial);
     }
 
-    private static bool Wanted(Member member, HashSet<string> roles) => roles.Count == 0 || member.Roles.Any(roles.Contains);
+    // A string or an array of strings.
+    private static void AddStrings(JsonElement root, string name, HashSet<string> into)
+    {
+        if (!root.TryGetProperty(name, out var v)) return;
+        if (v.ValueKind == JsonValueKind.String) into.Add(v.GetString()!);
+        else if (v.ValueKind == JsonValueKind.Array)
+            foreach (var e in v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String)) into.Add(e.GetString()!);
+    }
 
     internal static ClusterMember ToMember(Member member, bool reachable) => new(
         Address: member.Address.ToString(),
@@ -125,12 +138,12 @@ internal static class ClusterMethods
     internal static InvokeResult Members(ActorSystem system, IReadOnlyList<string> jsonMessages)
     {
         if (!RunsCluster(system)) return Unavailable();
-        var (roles, _) = ReadRequest(jsonMessages);
+        var (filter, _) = ReadRequest(jsonMessages);
         var cluster = global::Akka.Cluster.Cluster.Get(system);
         var state = cluster.State;
         var unreachable = state.Unreachable.Select(m => m.UniqueAddress).ToHashSet();
         var members = state.Members
-            .Where(m => Wanted(m, roles))
+            .Where(filter.Wants)
             .Select(m => ToMember(m, !unreachable.Contains(m.UniqueAddress)))
             .ToList();
         var roleLeaders = state.AllRoles
@@ -143,7 +156,7 @@ internal static class ClusterMethods
             Leader: leader,
             RoleLeaders: roleLeaders,
             Members: members,
-            Topology: ClusterTopology.Of(self, leader, roleLeaders, members));
+            Topology: ClusterTopology.Of(self, leader, roleLeaders, members, ClusterDown.Allowed(system)));
         return new InvokeResult(
             Response: JsonSerializer.Serialize(answer, ClusterJson.Default.ClusterState),
             DurationMs: 0,
@@ -174,10 +187,10 @@ internal static class ClusterMethods
             yield return BowireStreamErrorEnvelope.Frame(BowireStreamErrorKinds.NotConfigured, UnavailableReason);
             yield break;
         }
-        var (roles, initial) = ReadRequest(jsonMessages);
+        var (filter, initial) = ReadRequest(jsonMessages);
         var channel = Channel.CreateUnbounded<ClusterEventFrame>(new UnboundedChannelOptions { SingleReader = true });
         var cluster = global::Akka.Cluster.Cluster.Get(system);
-        var forwarder = system.ActorOf(Props.Create(() => new ClusterEventForwarder(channel.Writer, roles)));
+        var forwarder = system.ActorOf(Props.Create(() => new ClusterEventForwarder(channel.Writer, filter)));
         cluster.Subscribe(forwarder,
             initial ? ClusterEvent.SubscriptionInitialStateMode.InitialStateAsEvents : ClusterEvent.SubscriptionInitialStateMode.InitialStateAsSnapshot,
             typeof(ClusterEvent.IMemberEvent), typeof(ClusterEvent.IReachabilityEvent),
@@ -200,14 +213,15 @@ internal static class ClusterMethods
 /// <summary>Turns the cluster's events into frames for one stream.</summary>
 internal sealed class ClusterEventForwarder : ReceiveActor
 {
-    public ClusterEventForwarder(ChannelWriter<ClusterEventFrame> writer, HashSet<string> roles)
+    public ClusterEventForwarder(ChannelWriter<ClusterEventFrame> writer, ClusterFilter filter)
     {
-        bool Wanted(Member m) => roles.Count == 0 || m.Roles.Any(roles.Contains);
+        bool Wanted(Member m) => filter.Wants(m);
+        var allowDown = ClusterDown.Allowed(Context.System);
         static string Now() => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
         var cluster = global::Akka.Cluster.Cluster.Get(Context.System);
         // #142 — every frame also carries the members after the change.
         void Write(string kind, ClusterMember? member, string? leader, string? role) =>
-            writer.TryWrite(new ClusterEventFrame(kind, member, leader, role, Now(), ClusterTopology.Now(cluster, Wanted)));
+            writer.TryWrite(new ClusterEventFrame(kind, member, leader, role, Now(), ClusterTopology.Now(cluster, Wanted, allowDown)));
 
         // With InitialStateAsSnapshot the current state arrives first; a
         // stream of changes only has no use for it.
@@ -228,10 +242,13 @@ internal sealed class ClusterEventForwarder : ReceiveActor
                 Write("reachable", ClusterMethods.ToMember(e.Member, reachable: true), null, null);
         });
         Receive<ClusterEvent.LeaderChanged>(e =>
-            Write("leader-changed", null, e.Leader?.ToString(), null));
+        {
+            if (filter.WantsLeader(e.Leader?.ToString()))
+                Write("leader-changed", null, e.Leader?.ToString(), null);
+        });
         Receive<ClusterEvent.RoleLeaderChanged>(e =>
         {
-            if (roles.Count == 0 || roles.Contains(e.Role))
+            if ((filter.Roles.Count == 0 || filter.Roles.Contains(e.Role)) && filter.WantsLeader(e.Leader?.ToString()))
                 Write("role-leader-changed", null, e.Leader?.ToString(), e.Role);
         });
     }

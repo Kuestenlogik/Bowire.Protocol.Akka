@@ -38,16 +38,17 @@ internal static class AkkaSecurityChecks
         var receptionist = await RunsAsync(system, "/system/" + ReceptionistName(config), ct).ConfigureAwait(false);
         var tap = await RunsAsync(system, "/user/" + RemoteTapRelayName, ct).ConfigureAwait(false);
         var policy = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).TellPolicy;
-        return Evaluate(transport, receptionist, tap, config.GetBoolean("bowire.akka.remote-tap.allow-tell", false), policy);
+        return Evaluate(transport, receptionist, tap, config.GetBoolean("bowire.akka.remote-tap.allow-tell", false),
+            config.GetBoolean(AllowDownKey, false), policy);
     }
 
     /// <summary>The four results from what was read: separate from reading, so each combination can be checked without binding a port.</summary>
     internal static IReadOnlyList<BowireSecurityCheckResult> Evaluate(
-        Transport transport, bool receptionistRuns, bool remoteTapRuns, bool allowTell, TellPolicy? policy) =>
+        Transport transport, bool receptionistRuns, bool remoteTapRuns, bool allowTell, bool allowDown, TellPolicy? policy) =>
     [
         Remoting(transport),
         Receptionist(transport, receptionistRuns),
-        RemoteTap(transport, remoteTapRuns, allowTell),
+        RemoteTap(transport, remoteTapRuns, allowTell, allowDown),
         Tell(policy),
     ];
 
@@ -89,7 +90,14 @@ internal static class AkkaSecurityChecks
         };
     }
 
-    private static BowireSecurityCheckResult RemoteTap(Transport transport, bool runs, bool allowTell)
+    /// <summary>
+    /// The cluster package's setting that lets the workbench down members
+    /// (#149). Read here by name: over the remote tap it is one more thing
+    /// whoever reaches the port can do.
+    /// </summary>
+    internal const string AllowDownKey = "bowire.akka.cluster.allow-down";
+
+    private static BowireSecurityCheckResult RemoteTap(Transport transport, bool runs, bool allowTell, bool allowDown)
     {
         const string id = "REMOTE-TAP-UNTRUSTED";
         const string title = "Bowire remote tap on an untrusted transport";
@@ -99,14 +107,26 @@ internal static class AkkaSecurityChecks
         if (transport.Tls || transport.LoopbackOnly)
             return new(id, title, Misconfiguration, BowireSecurityCheckStatus.Safe,
                 $"The remote tap runs, reachable on {transport.Endpoint} " + (transport.Tls ? "over TLS only." : "from this machine only."));
+        var acts = new List<string>();
+        var settings = new List<string>();
+        if (allowTell)
+        {
+            acts.Add("send messages into the system (bowire.akka.remote-tap.allow-tell = on)");
+            settings.Add("bowire.akka.remote-tap.allow-tell off unless sending is needed");
+        }
+        if (allowDown)
+        {
+            acts.Add($"down cluster members ({AllowDownKey} = on)");
+            settings.Add($"{AllowDownKey} off unless downing from the workbench is needed");
+        }
         return new(id, title, Misconfiguration, BowireSecurityCheckStatus.Vulnerable,
             $"Bowire's remote tap runs and remoting listens on {transport.Endpoint} without TLS: whoever reaches the port can read the contents of tapped messages"
-            + (allowTell ? ", and send messages into the system (bowire.akka.remote-tap.allow-tell = on)." : "."))
+            + (acts.Count > 0 ? ", and " + string.Join(", and ", acts) + "." : "."))
         {
-            Severity = allowTell ? "critical" : "high",
+            Severity = acts.Count > 0 ? "critical" : "high",
             Cwe = "CWE-319",
             Remediation = "Enable the remote tap only on a TLS transport (akka.remote.dot-netty.tcp.enable-ssl = on) or a loopback-bound one"
-                + (allowTell ? ", and leave bowire.akka.remote-tap.allow-tell off unless sending is needed." : "."),
+                + (settings.Count > 0 ? ", and leave " + string.Join(", and ", settings) + "." : "."),
         };
     }
 

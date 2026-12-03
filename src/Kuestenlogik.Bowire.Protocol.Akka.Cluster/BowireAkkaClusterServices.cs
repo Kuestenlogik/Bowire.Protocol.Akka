@@ -83,6 +83,8 @@ public sealed class BowireAkkaClusterServices : IBowireAkkaServices
         }
         else if (string.Equals(method, ClusterMethods.MembersMethodName, StringComparison.Ordinal))
             return Task.FromResult(ClusterMethods.Members(system, jsonMessages));
+        else if (ClusterMethods.IsCluster(service) && string.Equals(method, ClusterDown.MethodName, StringComparison.Ordinal))
+            return Task.FromResult(ClusterDown.Down(system, jsonMessages));
         return Task.FromResult(new InvokeResult(
             Response: null, DurationMs: 0, Status: "NotFound",
             Metadata: new Dictionary<string, string>(StringComparer.Ordinal) { ["error"] = $"{service}/{method} is not a unary method." }));

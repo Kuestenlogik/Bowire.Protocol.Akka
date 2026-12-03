@@ -257,7 +257,7 @@ internal static class SplitBrainMethods
         // The facts: membership and reachability changes, from now on.
         var memberEvents = Channel.CreateUnbounded<ClusterEventFrame>(new UnboundedChannelOptions { SingleReader = true });
         var cluster = global::Akka.Cluster.Cluster.Get(system);
-        var forwarder = system.ActorOf(Props.Create(() => new ClusterEventForwarder(memberEvents.Writer, new HashSet<string>(StringComparer.Ordinal))));
+        var forwarder = system.ActorOf(Props.Create(() => new ClusterEventForwarder(memberEvents.Writer, ClusterFilter.All)));
         cluster.Subscribe(forwarder, ClusterEvent.SubscriptionInitialStateMode.InitialStateAsSnapshot,
             typeof(ClusterEvent.IMemberEvent), typeof(ClusterEvent.IReachabilityEvent));
 

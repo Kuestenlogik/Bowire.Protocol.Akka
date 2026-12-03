@@ -32,6 +32,21 @@ internal sealed record ClusterState(string Self, string? Leader, IReadOnlyDictio
 internal sealed record ClusterEventFrame(string Kind, ClusterMember? Member, string? Leader, string? Role, string At,
     Kuestenlogik.Bowire.Topology.BowireTopology? Topology = null);
 
+/// <summary>Which members a request asks for: by role, by address (#149), or all.</summary>
+/// <param name="Roles">Members with one of these roles; empty for any role.</param>
+/// <param name="Nodes">Members at one of these addresses; empty for any.</param>
+internal sealed record ClusterFilter(IReadOnlySet<string> Roles, IReadOnlySet<string> Nodes)
+{
+    internal static ClusterFilter All { get; } = new(new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+
+    internal bool Wants(global::Akka.Cluster.Member member) =>
+        (Roles.Count == 0 || member.Roles.Any(Roles.Contains))
+        && (Nodes.Count == 0 || Nodes.Contains(member.Address.ToString()));
+
+    /// <summary>A leader change, when no nodes are named or the new leader is one of them.</summary>
+    internal bool WantsLeader(string? leader) => Nodes.Count == 0 || (leader is not null && Nodes.Contains(leader));
+}
+
 /// <summary>Why there is no cluster to show.</summary>
 internal sealed record ClusterUnavailable(string Reason);
 

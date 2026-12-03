@@ -45,7 +45,8 @@ Version numbers are the published NuGet package versions of
   meters (#107), security checks for the OWASP scan (#110, on Bowire
   2.13) and the tap confirming its subscription for flow expectations
   (#139), replaying a recorded tap (#140), trace context in tapped messages
-  (#141) and the cluster's members as a topology (#142) so far.
+  (#141) and the cluster's members as a topology (#142), with each node's
+  events and downing from the graph (#149).
 
 ---
 
