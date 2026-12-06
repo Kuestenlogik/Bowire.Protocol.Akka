@@ -19,9 +19,9 @@
          Cluster + ClusterClient land here in 0.2.0 when the external-
          transport path ships. -->
     <PackageVersion Include="Akka" Version="1.5.75" />
-    <PackageVersion Include="Akka.Cluster" Version="1.5.75" />
+    <PackageVersion Include="Akka.Cluster" Version="1.5.76" />
     <PackageVersion Include="Akka.Cluster.Sharding" Version="1.5.75" />
-    <PackageVersion Include="Akka.DistributedData" Version="1.5.75" />
+    <PackageVersion Include="Akka.DistributedData" Version="1.5.76" />
     <PackageVersion Include="Akka.Cluster.Tools" Version="1.5.75" />
     <!-- The persistence inspector (#106): journals through Akka.Persistence.Query. -->
     <PackageVersion Include="Akka.Persistence" Version="1.5.75" />
