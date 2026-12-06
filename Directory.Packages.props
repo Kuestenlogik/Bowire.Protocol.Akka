@@ -30,7 +30,7 @@
 
     <!-- Test-only -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <!-- Akka.TestKit: probes for the remote relay's actors (Remote.Tests),
          through the plain TestKitBase with xunit assertions (XunitTestKit)
          — Akka.TestKit.Xunit3 doesn't exist, the xunit2 base would conflict
