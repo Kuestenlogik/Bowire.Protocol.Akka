@@ -32,7 +32,7 @@ actor mailbox ─enqueue─▶ BowireTapMailbox ─▶ BowireAkkaExtension ─fa
 
 - .NET 10
 - Akka.NET ≥ 1.5
-- A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.12.0, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
+- A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.13.0, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
 
 ## Install
 
