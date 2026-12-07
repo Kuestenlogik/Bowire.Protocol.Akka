@@ -20,4 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka.Persistence\Kuestenlogik.Bowire.Protocol.Akka.Persistence.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\ActorSystemTermination.cs" Link="Shared\ActorSystemTermination.cs" />
+  </ItemGroup>
 </Project>

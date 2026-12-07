@@ -49,7 +49,8 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task The_Tap_Renders_A_Registered_Type_From_Its_Type_Info_And_Any_Other_As_A_String()
     {
-        using var system = Start("noreflect-tap");
+        var system = Start("noreflect-tap");
+        await using var systemEnds = system.TerminatesOnDispose();
         var dock = Dock(system);
         await using var frames = Plugin(system).InvokeStreamAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.MonitorMethodName, ["""{ "paths": ["/user/dock"], "payloadFormat": "auto" }"""], false, ct: Ct)
@@ -75,7 +76,8 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task Tell_Reads_The_Message_Through_The_Registered_Type_Info()
     {
-        using var system = Start("noreflect-tell");
+        var system = Start("noreflect-tell");
+        await using var systemEnds = system.TerminatesOnDispose();
         var arrived = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         Dock(system, arrived);
         await using var channel = (await Plugin(system).OpenChannelAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
@@ -88,7 +90,8 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task The_Mailboxes_Answer_Arrives()
     {
-        using var system = Start("noreflect-mailboxes");
+        var system = Start("noreflect-mailboxes");
+        await using var systemEnds = system.TerminatesOnDispose();
         // Up, so its mailbox, made with its cell, is in the view.
         await Dock(system).Ask<ActorIdentity>(new Identify(null), Ct);
         var result = await Plugin(system).InvokeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
@@ -102,7 +105,8 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task The_Throughput_Answer_Arrives()
     {
-        using var system = Start("noreflect-throughput");
+        var system = Start("noreflect-throughput");
+        await using var systemEnds = system.TerminatesOnDispose();
         var dock = Dock(system);
         await using var frames = Plugin(system).InvokeStreamAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.ThroughputMethodName, ["""{ "intervalMs": 100 }"""], false, ct: Ct)

@@ -55,7 +55,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task A_Type_The_Host_Bound_Is_Bound_On_Purpose_And_One_It_Did_Not_Falls_Back()
     {
-        using var system = Start("ser-bound");
+        var system = Start("ser-bound");
+        await using var systemEnds = system.TerminatesOnDispose();
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100 }""");
         var first = reports.MoveNextAsync().AsTask();
@@ -81,7 +82,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task A_Type_That_Will_Not_Serialize_Is_Reported_With_The_Error()
     {
-        using var system = Start("ser-fails");
+        var system = Start("ser-fails");
+        await using var systemEnds = system.TerminatesOnDispose();
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100 }""");
         Assert.True(await reports.MoveNextAsync());
@@ -97,7 +99,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task Sizes_Are_Held_Against_The_Maximum_Frame_Size()
     {
-        using var system = Start("ser-frame", "akka.remote.dot-netty.tcp.maximum-frame-size = 1000b");
+        var system = Start("ser-frame", "akka.remote.dot-netty.tcp.maximum-frame-size = 1000b");
+        await using var systemEnds = system.TerminatesOnDispose();
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100, "nearPercent": 50 }""");
         Assert.True(await reports.MoveNextAsync());
@@ -120,7 +123,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task Only_The_First_And_Then_Every_Nth_Message_Is_Sampled()
     {
-        using var system = Start("ser-every");
+        var system = Start("ser-every");
+        await using var systemEnds = system.TerminatesOnDispose();
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100, "first": 2, "every": 5 }""");
         Assert.True(await reports.MoveNextAsync());
@@ -139,7 +143,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task Nothing_Is_Sampled_Once_The_Stream_Is_Closed()
     {
-        using var system = Start("ser-closed");
+        var system = Start("ser-closed");
+        await using var systemEnds = system.TerminatesOnDispose();
         var extension = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         await using (var reports = Reports(system, """{ "intervalMs": 100 }"""))
         {
@@ -163,7 +168,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task The_Report_Is_Offered_As_A_Stream()
     {
-        using var system = Start("ser-discover");
+        var system = Start("ser-discover");
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var services = await plugin.DiscoverAsync("akka://embedded", false, Ct);

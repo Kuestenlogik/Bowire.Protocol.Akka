@@ -47,7 +47,7 @@ public sealed class SecurityChecksTests
     public async Task A_Target_Of_Another_Protocol_Gets_No_Akka_Results(string target)
     {
         var (system, protocol) = Start("sec-other-target");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         Assert.Empty(await protocol.RunSecurityChecksAsync(Scan(target), Ct));
     }
 
@@ -58,7 +58,7 @@ public sealed class SecurityChecksTests
     public async Task A_Local_System_Without_Tell_Passes_All_Four_Checks(string target)
     {
         var (system, protocol) = Start("sec-local");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var results = await protocol.RunSecurityChecksAsync(Scan(target), Ct);
 
         Assert.Equal(["REMOTING-NO-TLS", "RECEPTIONIST-OPEN", "REMOTE-TAP-UNTRUSTED", "TELL-POLICY-WIDE"], results.Select(r => r.Id));
@@ -78,7 +78,7 @@ public sealed class SecurityChecksTests
     public async Task A_Path_Pattern_That_Reaches_Every_Actor_Is_Reported(string pattern, bool wide, string? severity)
     {
         var (system, protocol) = Start("sec-tell-path");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system)
             .EnableTell(TellPolicy.FromTypeInfos([pattern], [TellPolicy.ReflectionTypeInfo(typeof(string))]));
 
@@ -101,7 +101,7 @@ public sealed class SecurityChecksTests
     public async Task A_Message_Type_Any_Message_Fits_Is_Reported(Type type)
     {
         var (system, protocol) = Start("sec-tell-type");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system)
             .EnableTell(TellPolicy.FromTypeInfos(["/user/crane"], [TellPolicy.ReflectionTypeInfo(type)]));
 

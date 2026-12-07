@@ -48,7 +48,8 @@ public sealed class RouterTests
     [Fact]
     public async Task The_Routers_Are_Listed_With_Their_Kind_And_Routees_And_Nothing_Else()
     {
-        using var system = Start("routers-list");
+        var system = Start("routers-list");
+        await using var systemEnds = system.TerminatesOnDispose();
         await Up(system.ActorOf(Tapped.WithRouter(new RoundRobinPool(3)), "workers"));
         var a = system.ActorOf(Tapped, "berth-a");
         var b = system.ActorOf(Tapped, "berth-b");
@@ -71,7 +72,8 @@ public sealed class RouterTests
     [Fact]
     public async Task The_List_Goes_Page_By_Page_From_A_Token_That_Names_A_Position()
     {
-        using var system = Start("routers-pages");
+        var system = Start("routers-pages");
+        await using var systemEnds = system.TerminatesOnDispose();
         foreach (var name in new[] { "r-1", "r-2", "r-3" })
         {
             await Up(system.ActorOf(Tapped.WithRouter(new RoundRobinPool(1)), name));
@@ -91,7 +93,8 @@ public sealed class RouterTests
     [Fact]
     public async Task A_Subtree_That_Does_Not_Exist_Is_Not_Found()
     {
-        using var system = Start("routers-missing");
+        var system = Start("routers-missing");
+        await using var systemEnds = system.TerminatesOnDispose();
         var result = await Plugin(system).InvokeAsync("akka://embedded", RouterMethods.ServiceName, RouterMethods.ListMethodName,
             ["""{ "path": "/user/nobody" }"""], false, ct: Ct);
         Assert.Equal("NotFound", result.Status);
@@ -100,7 +103,8 @@ public sealed class RouterTests
     [Fact]
     public async Task The_Routees_Report_Shows_How_A_Round_Robin_Pool_Spreads_Its_Messages()
     {
-        using var system = Start("routers-spread");
+        var system = Start("routers-spread");
+        await using var systemEnds = system.TerminatesOnDispose();
         var router = system.ActorOf(Tapped.WithRouter(new RoundRobinPool(3)), "workers");
         await Up(router);
         await using var reports = Plugin(system).InvokeStreamAsync("akka://embedded", RouterMethods.ServiceName,
@@ -135,7 +139,8 @@ public sealed class RouterTests
     [Fact]
     public async Task A_Group_Names_The_Actors_It_Sends_To_And_An_Untapped_One_Is_Not_Counted()
     {
-        using var system = Start("routers-group");
+        var system = Start("routers-group");
+        await using var systemEnds = system.TerminatesOnDispose();
         var tapped = system.ActorOf(Tapped, "berth-a");
         var plain = system.ActorOf(Props.Create<Sink>(), "berth-b");
         var group = system.ActorOf(new RoundRobinGroup(tapped.Path.ToStringWithoutAddress(), plain.Path.ToStringWithoutAddress()).Props(), "berths");
@@ -171,7 +176,8 @@ public sealed class RouterTests
     [InlineData(null)]
     public async Task Asking_For_Something_That_Is_No_Router_Says_So_And_Ends(string? path)
     {
-        using var system = Start("routers-none");
+        var system = Start("routers-none");
+        await using var systemEnds = system.TerminatesOnDispose();
         await system.ActorOf(Tapped, "plain").Ask<ActorIdentity>(new Identify(null), Ct);
         var body = path is null ? "{}" : $$"""{ "path": "{{path}}" }""";
         var frames = new List<string>();
@@ -202,7 +208,8 @@ public sealed class RouterTests
     [Fact]
     public async Task The_Router_Methods_Are_Offered()
     {
-        using var system = Start("routers-discover");
+        var system = Start("routers-discover");
+        await using var systemEnds = system.TerminatesOnDispose();
         var services = await Plugin(system).DiscoverAsync("akka://embedded", false, Ct);
         var methods = Assert.Single(services, s => s.Name == RouterMethods.ServiceName).Methods;
         Assert.False(Assert.Single(methods, m => m.Name == RouterMethods.ListMethodName).ServerStreaming);

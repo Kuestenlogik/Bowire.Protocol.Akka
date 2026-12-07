@@ -58,7 +58,7 @@ public sealed class MessageTimingTests
     public async Task A_Slow_Handler_Shows_In_The_Processing_Time()
     {
         var (system, ext) = Start("timing-slow");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var reader = ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
         try
@@ -83,7 +83,7 @@ public sealed class MessageTimingTests
     public async Task Messages_Behind_A_Busy_Actor_Show_The_Wait()
     {
         var (system, ext) = Start("timing-backlog");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var reader = ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
         try
@@ -114,7 +114,7 @@ public sealed class MessageTimingTests
     public async Task Throughput_Carries_Average_And_P95_Of_Both()
     {
         var (system, ext) = Start("timing-throughput");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var counter = ext.StartCounting();
         // The reader is the handshake: the counter has a timing before its processed event goes out.
@@ -145,7 +145,7 @@ public sealed class MessageTimingTests
     public async Task Only_A_Reader_That_Asked_Gets_Processed_Events()
     {
         var (system, ext) = Start("timing-optin");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var plain = ext.Subscribe(out var plainToken);
         var timed = ext.Subscribe(null, PayloadFormat.None, timings: true, out var timedToken);
@@ -167,7 +167,7 @@ public sealed class MessageTimingTests
     public async Task The_Mailbox_View_Shows_The_Messages_Themselves_While_Timed()
     {
         var (system, ext) = Start("timing-peek");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var reader = ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
         try
@@ -191,10 +191,10 @@ public sealed class MessageTimingTests
     }
 
     [Fact]
-    public void Nobody_Watching_Means_No_Timings()
+    public async Task Nobody_Watching_Means_No_Timings()
     {
         var (system, ext) = Start("timing-idle");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         Assert.False(ext.HasSubscribers);
         Assert.False(ext.WantsTimings);
         var counter = ext.StartCounting();

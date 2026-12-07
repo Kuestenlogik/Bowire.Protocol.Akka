@@ -44,7 +44,7 @@ public sealed class AskTests
     public async Task A_Reply_Comes_Back_With_The_Round_Trip_And_Both_Sides_Carry_One_Correlation()
     {
         var (system, ext, protocol) = Start("ask-reply");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         system.ActorOf(Props.Create(() => new Dock()), "echo");
         var reader = ext.Subscribe(out var token);
         try
@@ -77,7 +77,7 @@ public sealed class AskTests
     public async Task No_Reply_In_Time_Is_A_Timeout_And_A_Late_Reply_Still_Finds_Its_Ask()
     {
         var (system, ext, protocol) = Start("ask-late");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var slow = system.ActorOf(Props.Create(() => new Dock()), "slow");
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var gate = new SemaphoreSlim(0);
@@ -110,7 +110,7 @@ public sealed class AskTests
     public async Task An_Ask_Inside_The_System_Is_Marked_As_One()
     {
         var (system, ext, _) = Start("ask-inside");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var echo = system.ActorOf(Props.Create(() => new Dock()), "echo");
         var reader = ext.Subscribe(out var token);
         try
@@ -130,7 +130,7 @@ public sealed class AskTests
     public async Task An_Ask_The_Policy_Does_Not_Allow_Is_Refused()
     {
         var (system, _, protocol) = Start("ask-refused");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var result = await protocol.InvokeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName, BowireAkkaProtocol.AskMethodName,
             ["""{ "path": "/system/anything", "messageType": "System.String", "message": "ping" }"""], false, ct: Ct);
         Assert.Equal("refused", result.Status);
@@ -140,12 +140,13 @@ public sealed class AskTests
     public async Task Ask_Is_Listed_Only_Where_Tell_Is_Allowed()
     {
         var (system, _, protocol) = Start("ask-listed");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var tap = Assert.Single(await protocol.DiscoverAsync("akka://embedded", false, Ct), s => s.Name == BowireAkkaProtocol.TapServiceName);
         var ask = Assert.Single(tap.Methods, m => m.Name == BowireAkkaProtocol.AskMethodName);
         Assert.Equal("Unary", ask.MethodType);
 
-        using var plain = ActorSystem.Create("ask-unlisted");
+        var plain = ActorSystem.Create("ask-unlisted");
+        await using var plainEnds = plain.TerminatesOnDispose();
         var other = new BowireAkkaProtocol();
         other.Initialize(new SingleService(plain));
         var plainTap = Assert.Single(await other.DiscoverAsync("akka://embedded", false, Ct), s => s.Name == BowireAkkaProtocol.TapServiceName);

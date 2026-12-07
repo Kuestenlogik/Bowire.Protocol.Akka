@@ -17,7 +17,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Persistence.Tests;
 /// the in-memory journal and a SQL journal on SQLite. Waits are the actors'
 /// own answers and the streams' own frames.
 /// </summary>
-public abstract class JournalTests : IDisposable
+public abstract class JournalTests : IAsyncLifetime
 {
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,15 +41,14 @@ public abstract class JournalTests : IDisposable
         return system;
     }
 
-    public void Dispose()
-    {
-        Dispose(true);
-        GC.SuppressFinalize(this);
-    }
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    protected virtual void Dispose(bool disposing)
+    public virtual async ValueTask DisposeAsync()
     {
-        if (disposing) foreach (var system in _systems) system.Dispose();
+        // Awaited, not disposed: ActorSystem.Dispose blocks a thread until the
+        // shutdown it waits for has run on the thread pool (#147).
+        foreach (var system in _systems) await system.TerminatesOnDispose().DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     private static BowireAkkaProtocol Plugin(ActorSystem system)
@@ -380,9 +379,9 @@ public sealed class SqliteJournalTests : JournalTests
             """;
     }
 
-    protected override void Dispose(bool disposing)
+    public override async ValueTask DisposeAsync()
     {
-        base.Dispose(disposing);
-        foreach (var keep in _keepAlive) keep.Dispose();
+        await base.DisposeAsync();
+        foreach (var keep in _keepAlive) await keep.DisposeAsync();
     }
 }

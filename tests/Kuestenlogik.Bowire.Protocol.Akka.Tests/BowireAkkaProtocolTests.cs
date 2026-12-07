@@ -33,7 +33,8 @@ public sealed class BowireAkkaProtocolTests
     [Fact]
     public async Task Discover_WithActorSystem_ReturnsTapService()
     {
-        using var system = ActorSystem.Create("discovery-test");
+        var system = ActorSystem.Create("discovery-test");
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(BuildSp(system));
 
@@ -55,7 +56,8 @@ public sealed class BowireAkkaProtocolTests
               mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
             }
             """;
-        using var system = ActorSystem.Create("invoke-stream-test", ConfigurationFactory.ParseString(hocon));
+        var system = ActorSystem.Create("invoke-stream-test", ConfigurationFactory.ParseString(hocon));
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(BuildSp(system));
 

@@ -39,6 +39,8 @@ public sealed class ManualEntryTests : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         _http.Dispose();
+        // Stop before disposing: Kestrel's Dispose stops the server by blocking a thread (#147).
+        await _app.StopAsync(CancellationToken.None);
         await _app.DisposeAsync();
     }
 

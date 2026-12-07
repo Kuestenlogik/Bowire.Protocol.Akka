@@ -52,7 +52,7 @@ public sealed class TellTests
     public async Task Without_The_Host_Allowing_It_There_Is_No_Tell_At_All()
     {
         var (system, _, plugin) = Start("tell-off");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(Assert.Single(services, s => s.Name == BowireAkkaProtocol.TapServiceName).Methods, m => m.Name == BowireAkkaProtocol.TellMethodName);
         Assert.DoesNotContain(services, s => s.Name == BowireAkkaProtocol.TellServiceName);
@@ -68,7 +68,7 @@ public sealed class TellTests
     public async Task Once_Allowed_Discovery_Offers_The_Allowed_Types_To_Choose_From()
     {
         var (system, ext, plugin) = Start("tell-discover");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);
         var tell = services.Single(s => s.Name == BowireAkkaProtocol.TapServiceName).Methods.Single(m => m.Name == BowireAkkaProtocol.TellMethodName);
@@ -83,7 +83,7 @@ public sealed class TellTests
     public async Task An_Allowed_Tell_Arrives_Typed_And_The_Reply_Comes_Back()
     {
         var (system, ext, plugin) = Start("tell-ok");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
         system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
@@ -111,7 +111,7 @@ public sealed class TellTests
     public async Task A_Path_The_Policy_Did_Not_Mean_Is_Refused(string path)
     {
         var (system, ext, plugin) = Start("tell-refused");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
         var dock = system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
@@ -128,7 +128,7 @@ public sealed class TellTests
     public async Task The_Full_Local_Path_Is_Accepted_Too()
     {
         var (system, ext, plugin) = Start("tell-full");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
         system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-2");
@@ -145,7 +145,7 @@ public sealed class TellTests
     public async Task A_Type_The_Host_Did_Not_List_Is_Refused(string type)
     {
         var (system, ext, plugin) = Start("tell-type");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
         system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
@@ -162,7 +162,7 @@ public sealed class TellTests
         // The body is deserialized into the chosen, allowed type — a "$type"
         // naming something else changes nothing.
         var (system, ext, plugin) = Start("tell-smuggle");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
         system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
@@ -178,7 +178,7 @@ public sealed class TellTests
     public async Task A_Message_That_Does_Not_Fit_The_Type_Is_Refused_With_The_Reason()
     {
         var (system, ext, plugin) = Start("tell-shape");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         await using var channel = await Open(plugin);
         Assert.False(await channel.SendAsync(Request("/user/dock-1", message: """{ "shipId": "not a number" }"""), TestContext.Current.CancellationToken));
@@ -190,7 +190,7 @@ public sealed class TellTests
     public async Task Taking_The_Permission_Back_Stops_An_Open_Channel()
     {
         var (system, ext, plugin) = Start("tell-revoke");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         var received = new ConcurrentQueue<object>();
         var dock = system.ActorOf(Props.Create(() => new EchoActor(received)), "dock-1");
@@ -207,7 +207,7 @@ public sealed class TellTests
     public async Task One_Tell_From_The_Invoke_Pane_Can_Wait_For_Its_Reply()
     {
         var (system, ext, plugin) = Start("tell-invoke");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         ext.EnableTell(Docks);
         system.ActorOf(Props.Create(() => new EchoActor(new ConcurrentQueue<object>())), "dock-1");
 
@@ -223,7 +223,7 @@ public sealed class TellTests
     // ---- the policy ----
 
     [Fact]
-    public void The_Host_Can_Allow_Tell_In_Hocon()
+    public async Task The_Host_Can_Allow_Tell_In_Hocon()
     {
         var hocon = $$"""
             bowire.akka.tell {
@@ -232,16 +232,16 @@ public sealed class TellTests
             }
             """;
         var (system, ext, _) = Start("tell-hocon", hocon);
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         Assert.NotNull(ext.TellPolicy);
         Assert.Equal([typeof(PortCall).FullName], ext.TellPolicy!.MessageTypes.Keys);
     }
 
     [Fact]
-    public void A_Hocon_Section_That_Allows_Nothing_Enables_Nothing()
+    public async Task A_Hocon_Section_That_Allows_Nothing_Enables_Nothing()
     {
         var (system, ext, _) = Start("tell-hocon-empty", """bowire.akka.tell { paths = ["/user/x"], message-types = ["No.Such.Type, Nowhere"] }""");
-        using var _s = system;
+        await using var _s = system.TerminatesOnDispose();
         Assert.Null(ext.TellPolicy);
     }
 

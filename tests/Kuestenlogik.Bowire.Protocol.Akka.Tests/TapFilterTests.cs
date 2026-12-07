@@ -131,7 +131,8 @@ public sealed class TapFilterTests
     [Fact]
     public async Task A_Filtered_Reader_Gets_Its_Actors_While_An_Unfiltered_One_Gets_All()
     {
-        using var system = ActorSystem.Create("filter-two", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("filter-two", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var docks = ext.Subscribe(new TapFilter(paths: ["/user/dock-*"]), out var t1);
         var all = ext.Subscribe(out var t2);
@@ -160,7 +161,8 @@ public sealed class TapFilterTests
     {
         // Unfiltered, the rare message would be the oldest of 5001 in a
         // 1024-slot drop-oldest channel — gone before anybody reads.
-        using var system = ActorSystem.Create("filter-flood", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("filter-flood", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var rare = ext.Subscribe(new TapFilter(messageTypes: ["String"]), out var token);
         try
@@ -180,7 +182,8 @@ public sealed class TapFilterTests
     [Fact]
     public async Task The_Monitor_Stream_Applies_The_Filter_From_Its_Request()
     {
-        using var system = ActorSystem.Create("filter-stream", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("filter-stream", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var a = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "a");

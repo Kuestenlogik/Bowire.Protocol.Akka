@@ -10,7 +10,8 @@ public sealed class BowireDeadLetterTests
     [Fact]
     public async Task Subscriber_ReceivesDeadLetter_FromEventStream()
     {
-        using var system = ActorSystem.Create("test-deadletter");
+        var system = ActorSystem.Create("test-deadletter");
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
 
         var reader = ext.Subscribe(out var token);

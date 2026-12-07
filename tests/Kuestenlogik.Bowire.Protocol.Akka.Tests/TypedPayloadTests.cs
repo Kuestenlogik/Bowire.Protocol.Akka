@@ -52,7 +52,8 @@ public sealed class TypedPayloadTests
     /// <summary>Send <paramref name="message"/> and read it back rendered as <paramref name="format"/>.</summary>
     private static async Task<JsonElement?> Rendered(object message, PayloadFormat format, bool withBindings = false)
     {
-        using var system = ActorSystem.Create("typed", ConfigurationFactory.ParseString(Hocon(withBindings)));
+        var system = ActorSystem.Create("typed", ConfigurationFactory.ParseString(Hocon(withBindings)));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var reader = ext.Subscribe(null, format, out var token);
         try
@@ -156,7 +157,8 @@ public sealed class TypedPayloadTests
     [Fact]
     public async Task Rendered_Only_When_Asked_And_Once_Per_Format_However_Many_Ask()
     {
-        using var system = ActorSystem.Create("typed-count", ConfigurationFactory.ParseString(Hocon(true)));
+        var system = ActorSystem.Create("typed-count", ConfigurationFactory.ParseString(Hocon(true)));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var counting = (CountingJsonSerializer)system.Serialization.FindSerializerForType(typeof(Custom));
         var sink = Tapped(system, "sink");
@@ -187,7 +189,8 @@ public sealed class TypedPayloadTests
     [Fact]
     public async Task A_Message_That_Will_Not_Render_Is_Still_Delivered()
     {
-        using var system = ActorSystem.Create("typed-broken", ConfigurationFactory.ParseString(Hocon(false)));
+        var system = ActorSystem.Create("typed-broken", ConfigurationFactory.ParseString(Hocon(false)));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var reader = ext.Subscribe(null, PayloadFormat.Properties, out var token);
         try
@@ -218,7 +221,8 @@ public sealed class TypedPayloadTests
     [Fact]
     public async Task A_Dead_Letter_Is_Rendered_Too()
     {
-        using var system = ActorSystem.Create("typed-dead", ConfigurationFactory.ParseString(Hocon(false)));
+        var system = ActorSystem.Create("typed-dead", ConfigurationFactory.ParseString(Hocon(false)));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var reader = ext.Subscribe(null, PayloadFormat.Auto, out var token);
         try
@@ -251,7 +255,8 @@ public sealed class TypedPayloadTests
     [Fact]
     public async Task Discovery_Offers_The_Formats_To_Choose_From()
     {
-        using var system = ActorSystem.Create("typed-discover");
+        var system = ActorSystem.Create("typed-discover");
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);

@@ -46,7 +46,8 @@ public sealed class TellSourceGeneratedTests
     [Fact]
     public async Task A_Policy_Of_Source_Generated_Types_Reads_The_Message_Through_Them()
     {
-        using var system = ActorSystem.Create("tell-sourcegen");
+        var system = ActorSystem.Create("tell-sourcegen");
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.PortCall));
 
@@ -67,21 +68,23 @@ public sealed class TellSourceGeneratedTests
             }
             """);
         var setup = BootstrapSetup.Create().WithConfig(config).And(new BowireAkkaSetup(HarborJson.Default.PortCall));
-        using var system = ActorSystem.Create("tell-hocon-sourcegen", setup);
+        var system = ActorSystem.Create("tell-hocon-sourcegen", setup);
+        await using var systemEnds = system.TerminatesOnDispose();
 
         Assert.Equal(new PortCall(17, "Nordstern"), await TellAndReceive(system, Plugin(system)));
     }
 
     [Fact]
-    public void Registering_A_Type_Allows_Nothing_The_Hocon_Section_Does_Not_Name()
+    public async Task Registering_A_Type_Allows_Nothing_The_Hocon_Section_Does_Not_Name()
     {
         var setup = BootstrapSetup.Create().And(new BowireAkkaSetup(HarborJson.Default.PortCall));
-        using var system = ActorSystem.Create("tell-registered-only", setup);
+        var system = ActorSystem.Create("tell-registered-only", setup);
+        await using var systemEnds = system.TerminatesOnDispose();
         Assert.Null(BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).TellPolicy);
     }
 
     [Fact]
-    public void A_Hocon_Name_The_Host_Did_Not_Register_Still_Resolves_By_Reflection()
+    public async Task A_Hocon_Name_The_Host_Did_Not_Register_Still_Resolves_By_Reflection()
     {
         // The fallback for hosts that are neither trimmed nor AOT, as before #90.
         var config = ConfigurationFactory.ParseString($$"""
@@ -91,7 +94,8 @@ public sealed class TellSourceGeneratedTests
             }
             """);
         var setup = BootstrapSetup.Create().WithConfig(config).And(new BowireAkkaSetup());
-        using var system = ActorSystem.Create("tell-hocon-fallback", setup);
+        var system = ActorSystem.Create("tell-hocon-fallback", setup);
+        await using var systemEnds = system.TerminatesOnDispose();
         Assert.Equal([typeof(PortCall).FullName], BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).TellPolicy!.MessageTypes.Keys);
     }
 

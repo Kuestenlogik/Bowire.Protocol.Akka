@@ -38,7 +38,8 @@ public sealed class IslandTests
     {
         // Declared first, so it is released after the system: the sink waits on it.
         using var gate = new ManualResetEventSlim(false);
-        using var system = ActorSystem.Create("streams-islands", "akka.loglevel = WARNING");
+        var system = ActorSystem.Create("streams-islands", "akka.loglevel = WARNING");
+        await using var systemEnds = system.TerminatesOnDispose();
         using var harbor = system.Materializer(namePrefix: "harbor");
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sixth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -77,7 +78,8 @@ public sealed class IslandTests
     [Fact]
     public async Task Islands_Come_In_Path_Pages_And_Narrow_To_A_Stream_Or_A_Materializer()
     {
-        using var system = ActorSystem.Create("streams-pages", "akka.loglevel = WARNING");
+        var system = ActorSystem.Create("streams-pages", "akka.loglevel = WARNING");
+        await using var systemEnds = system.TerminatesOnDispose();
         using var one = system.Materializer(namePrefix: "one");
         using var two = system.Materializer(namePrefix: "two");
         var never = Source.Maybe<int>();
@@ -118,7 +120,8 @@ public sealed class IslandTests
     [Fact]
     public async Task The_Streams_Service_Is_Offered()
     {
-        using var system = ActorSystem.Create("streams-discover", "akka.loglevel = WARNING");
+        var system = ActorSystem.Create("streams-discover", "akka.loglevel = WARNING");
+        await using var systemEnds = system.TerminatesOnDispose();
         var services = await Plugin(system).DiscoverAsync("akka://embedded", false, Ct);
         Assert.Contains(services, s => s.Name == StreamsMethods.ServiceName);
     }

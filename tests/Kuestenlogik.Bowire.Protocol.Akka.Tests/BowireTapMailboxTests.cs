@@ -17,7 +17,8 @@ public sealed class BowireTapMailboxTests
     [Fact]
     public async Task Subscriber_ReceivesMessageWhenActorEnqueues()
     {
-        using var system = ActorSystem.Create("test-tap", ConfigurationFactory.ParseString(TapHocon));
+        var system = ActorSystem.Create("test-tap", ConfigurationFactory.ParseString(TapHocon));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
 
         // Subscribe BEFORE creating the actor — otherwise HasSubscribers
@@ -42,11 +43,12 @@ public sealed class BowireTapMailboxTests
     }
 
     [Fact]
-    public void NoSubscribers_TapMailboxIsTransparent()
+    public async Task NoSubscribers_TapMailboxIsTransparent()
     {
         // No subscriber attached — actor still receives messages, mailbox
         // tap is a complete no-op for cost / correctness.
-        using var system = ActorSystem.Create("test-tap-noobs", ConfigurationFactory.ParseString(TapHocon));
+        var system = ActorSystem.Create("test-tap-noobs", ConfigurationFactory.ParseString(TapHocon));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
 
         Assert.False(ext.HasSubscribers);

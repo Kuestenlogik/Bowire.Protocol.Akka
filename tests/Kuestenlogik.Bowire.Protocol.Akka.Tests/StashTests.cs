@@ -37,7 +37,8 @@ public sealed class StashTests
     [InlineData(Global, false)]
     public async Task An_Actor_With_A_Stash_Gets_Its_Stashed_Messages_First_And_In_Order(string config, bool named)
     {
-        using var system = ActorSystem.Create(named ? "stash-named" : "stash-global", ConfigurationFactory.ParseString(config));
+        var system = ActorSystem.Create(named ? "stash-named" : "stash-global", ConfigurationFactory.ParseString(config));
+        await using var systemEnds = system.TerminatesOnDispose();
         var props = Props.Create(() => new Gatekeeper());
         var keeper = system.ActorOf(named ? props.WithMailbox("akka.actor.bowire-tap") : props, "gatekeeper");
 
@@ -55,7 +56,8 @@ public sealed class StashTests
     [Fact]
     public async Task An_Unstashed_Message_Is_Not_Tapped_Again()
     {
-        using var system = ActorSystem.Create("stash-tap", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("stash-tap", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var keeper = system.ActorOf(Props.Create(() => new Gatekeeper()).WithMailbox("akka.actor.bowire-tap"), "gatekeeper");
         await keeper.Ask<ActorIdentity>(new Identify(null), Ct);
@@ -88,7 +90,8 @@ public sealed class StashTests
     {
         // Declared first, so it is disposed after the system: the held actor waits on it.
         using var gate = new ManualResetEventSlim(false);
-        using var system = ActorSystem.Create("stash-view", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("stash-view", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var keeper = system.ActorOf(Props.Create(() => new HeldKeeper(gate, held)).WithMailbox("akka.actor.bowire-tap"), "held");

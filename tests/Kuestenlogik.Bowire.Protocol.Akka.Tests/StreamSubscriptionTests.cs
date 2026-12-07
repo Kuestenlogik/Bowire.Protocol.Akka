@@ -44,7 +44,7 @@ public sealed class StreamSubscriptionTests
     public async Task A_Flow_Step_Tells_One_Actor_And_Its_Expectation_Sees_The_Message_Another_Actor_Receives()
     {
         var (system, protocol) = Start("sub-flow");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var crane = system.ActorOf(Props.Create(() => new Sink()), "crane");
         system.ActorOf(Props.Create(() => new Forwarder(crane)), "dock");
 
@@ -83,7 +83,7 @@ public sealed class StreamSubscriptionTests
     public async Task Lifecycle_And_Log_Events_Are_Registered_When_The_Subscribe_Returns(string service, string method)
     {
         var (system, protocol) = Start("sub-" + service);
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         await using var subscription = await protocol.SubscribeAsync("akka://embedded", service, method, [], null, Ct);
 
         if (service == "Log") system.Log.Warning("quay {0} closed", 7);
@@ -101,7 +101,7 @@ public sealed class StreamSubscriptionTests
     public async Task Disposing_The_Subscription_Ends_Its_Frames()
     {
         var (system, protocol) = Start("sub-dispose");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var subscription = await protocol.SubscribeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.MonitorMethodName, [], null, Ct);
         await using var frames = subscription.ReadFramesAsync(Ct).GetAsyncEnumerator(Ct);
@@ -116,7 +116,7 @@ public sealed class StreamSubscriptionTests
     public async Task A_Sampled_Stream_Is_Read_Through_The_Ordinary_Stream()
     {
         var (system, protocol) = Start("sub-sampled");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         await using var subscription = await protocol.SubscribeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.ThroughputMethodName, ["""{ "intervalMs": 100 }"""], null, Ct);
 
@@ -128,7 +128,7 @@ public sealed class StreamSubscriptionTests
     public async Task A_Tap_Asked_For_Another_Node_Says_So_Instead_Of_Showing_This_Ones_Actors()
     {
         var (system, protocol) = Start("sub-nodes");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         const string request = """{ "nodes": ["akka.tcp://Quay@10.0.0.2:4053"] }""";
 
         var frames = await protocol.InvokeStreamAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
@@ -148,7 +148,7 @@ public sealed class StreamSubscriptionTests
     public async Task The_Tap_Declares_Its_Nodes_Field_So_A_Filled_In_Request_Keeps_It()
     {
         var (system, protocol) = Start("sub-schema");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var method = (await protocol.DiscoverAsync("akka://embedded", false, Ct))
             .Single(s => s.Name == BowireAkkaProtocol.TapServiceName).Methods
             .Single(m => m.Name == BowireAkkaProtocol.MonitorMethodName);
@@ -162,7 +162,7 @@ public sealed class StreamSubscriptionTests
     public async Task A_Tap_Asked_For_This_Node_Taps_As_Usual()
     {
         var (system, protocol) = Start("sub-self");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var self = ((ExtendedActorSystem)system).Provider.DefaultAddress.ToString();
         var dock = system.ActorOf(Props.Create(() => new Sink()), "dock");
         await dock.Ask<ActorIdentity>(new Identify(null), cancellationToken: Ct);

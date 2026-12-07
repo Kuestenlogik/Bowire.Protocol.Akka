@@ -72,7 +72,8 @@ public sealed class ThroughputTests
     [Fact]
     public async Task Every_Message_Is_Counted_Even_When_The_Stream_Reader_Falls_Behind()
     {
-        using var system = ActorSystem.Create("tp-load", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tp-load", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         // A reader that never reads: its channel holds 1024 and drops the rest.
         ext.Subscribe(out var token);
@@ -100,9 +101,10 @@ public sealed class ThroughputTests
     }
 
     [Fact]
-    public void Counting_Alone_Switches_The_Tap_On_And_Stopping_Switches_It_Off()
+    public async Task Counting_Alone_Switches_The_Tap_On_And_Stopping_Switches_It_Off()
     {
-        using var system = ActorSystem.Create("tp-onoff", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tp-onoff", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         Assert.False(ext.HasSubscribers);
         var counter = ext.StartCounting();
@@ -114,7 +116,8 @@ public sealed class ThroughputTests
     [Fact]
     public async Task Counting_Alone_Never_Renders_A_Message()
     {
-        using var system = ActorSystem.Create("tp-norender", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tp-norender", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var sink = Echo(system);
         var counter = ext.StartCounting();
@@ -141,7 +144,8 @@ public sealed class ThroughputTests
     [Fact]
     public async Task Readers_Coming_And_Going_Lose_No_Count()
     {
-        using var system = ActorSystem.Create("tp-churn", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tp-churn", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var sink = Echo(system);
         var counter = ext.StartCounting();
@@ -189,7 +193,8 @@ public sealed class ThroughputTests
     [Fact]
     public async Task The_Throughput_Stream_Names_The_Busy_Actor_With_Its_Count()
     {
-        using var system = ActorSystem.Create("tp-stream", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tp-stream", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var busy = Tapped(system, "busy");
@@ -243,7 +248,8 @@ public sealed class ThroughputTests
     [Fact]
     public async Task Discovery_Lists_The_Throughput_Method_As_A_Server_Stream()
     {
-        using var system = ActorSystem.Create("tp-discover");
+        var system = ActorSystem.Create("tp-discover");
+        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var services = await plugin.DiscoverAsync("akka://embedded", false, TestContext.Current.CancellationToken);

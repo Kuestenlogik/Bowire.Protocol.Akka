@@ -57,7 +57,8 @@ public sealed class StageTests
     [Fact]
     public async Task A_Stage_Waiting_For_Elements_That_Do_Not_Come_Shows_As_Waiting_On_Input()
     {
-        using var system = ActorSystem.Create("stages-input", "akka.loglevel = WARNING");
+        var system = ActorSystem.Create("stages-input", "akka.loglevel = WARNING");
+        await using var systemEnds = system.TerminatesOnDispose();
         using var materializer = system.Materializer(namePrefix: "harbor");
         var (never, done) = Source.Maybe<int>()
             .Select(x => x * 2).Named("double")
@@ -86,7 +87,8 @@ public sealed class StageTests
     [Fact]
     public async Task A_Stage_Whose_Downstream_Does_Not_Ask_Shows_As_Waiting_On_Demand()
     {
-        using var system = ActorSystem.Create("stages-demand", "akka.loglevel = WARNING");
+        var system = ActorSystem.Create("stages-demand", "akka.loglevel = WARNING");
+        await using var systemEnds = system.TerminatesOnDispose();
         using var materializer = system.Materializer(namePrefix: "harbor");
         // Nobody reads the channel: once it holds one element, the sink stops asking.
         var (kill, reader) = Source.Repeat(1)
@@ -115,10 +117,11 @@ public sealed class StageTests
     {
         // Declared first, so it is released after the system: the sink waits on it.
         using var gate = new ManualResetEventSlim(false);
-        using var system = ActorSystem.Create("stages-held", """
+        var system = ActorSystem.Create("stages-held", """
             akka.loglevel = WARNING
             bowire.akka.streams.answer-timeout = 200ms
             """);
+        await using var systemEnds = system.TerminatesOnDispose();
         using var materializer = system.Materializer(namePrefix: "harbor");
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = Source.Single(1).RunForeach(_ =>
@@ -138,7 +141,8 @@ public sealed class StageTests
     [Fact]
     public async Task Without_An_Island_The_Call_Is_Refused_And_An_Unknown_One_Is_Not_Found()
     {
-        using var system = ActorSystem.Create("stages-none", "akka.loglevel = WARNING");
+        var system = ActorSystem.Create("stages-none", "akka.loglevel = WARNING");
+        await using var systemEnds = system.TerminatesOnDispose();
         var result = await IslandTests.Plugin(system).InvokeAsync("akka://embedded", StreamsMethods.ServiceName, StreamsMethods.StagesMethodName, ["{}"], false, ct: Ct);
         Assert.Equal(StreamsMethods.InvalidArgument, result.Status);
         await Stages(system, "/user/StreamSupervisor-0/nothing-0-0-here", "NotFound");

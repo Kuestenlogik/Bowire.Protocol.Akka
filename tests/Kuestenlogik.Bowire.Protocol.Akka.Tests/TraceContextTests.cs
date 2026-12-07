@@ -54,7 +54,7 @@ public sealed class TraceContextTests
     public async Task A_Message_Sent_Inside_An_Activity_Carries_Its_Traceparent()
     {
         var (system, ext, _, dock) = await Start("trace-activity");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var reader = ext.Subscribe(out var token);
         try
         {
@@ -84,7 +84,7 @@ public sealed class TraceContextTests
     public async Task A_Tell_From_The_Workbench_Runs_In_The_Calls_Trace_And_Leaves_The_Caller_As_It_Was()
     {
         var (system, ext, protocol, _) = await Start("trace-tell");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var reader = ext.Subscribe(out var token);
         try
         {
@@ -110,7 +110,7 @@ public sealed class TraceContextTests
     public async Task Each_Tell_On_The_Channel_Runs_In_The_Channels_Trace()
     {
         var (system, ext, protocol, _) = await Start("trace-channel");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var reader = ext.Subscribe(out var token);
         try
         {
@@ -135,7 +135,7 @@ public sealed class TraceContextTests
     public async Task A_Call_Without_A_Valid_Traceparent_Sends_Outside_Any_Trace(string? traceParent)
     {
         var (system, ext, protocol, _) = await Start("trace-none");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var reader = ext.Subscribe(out var token);
         try
         {

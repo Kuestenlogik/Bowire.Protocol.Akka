@@ -52,7 +52,8 @@ public sealed class DispatcherTests
     [Fact]
     public async Task Each_Dispatcher_In_Use_Shows_Its_Executor_Threads_And_Actors()
     {
-        using var system = Start("dispatchers-list");
+        var system = Start("dispatchers-list");
+        await using var systemEnds = system.TerminatesOnDispose();
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock-1"));
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock-2"));
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("crane-dispatcher"), "crane"));
@@ -84,7 +85,8 @@ public sealed class DispatcherTests
     {
         // Declared first, so it is disposed after the system: a held actor may still wait on it.
         using var gate = new ManualResetEventSlim(false);
-        using var system = Start("dispatchers-busy");
+        var system = Start("dispatchers-busy");
+        await using var systemEnds = system.TerminatesOnDispose();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var held = system.ActorOf(Props.Create(() => new Held(gate, started)).WithDispatcher("harbor-dispatcher"), "held");
         // Up first: Tells to an actor not yet started are moved to its mailbox
@@ -103,7 +105,8 @@ public sealed class DispatcherTests
     [Fact]
     public async Task The_List_Goes_Page_By_Page_In_Id_Order()
     {
-        using var system = Start("dispatchers-pages");
+        var system = Start("dispatchers-pages");
+        await using var systemEnds = system.TerminatesOnDispose();
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock"));
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("crane-dispatcher"), "crane"));
 
@@ -123,7 +126,8 @@ public sealed class DispatcherTests
     [Fact]
     public async Task The_Load_Stream_Samples_The_Thread_Pool_And_The_Dispatchers_Asked_For()
     {
-        using var system = Start("dispatchers-load");
+        var system = Start("dispatchers-load");
+        await using var systemEnds = system.TerminatesOnDispose();
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock"));
         await using var samples = Plugin(system).InvokeStreamAsync("akka://embedded", DispatcherMethods.ServiceName,
             DispatcherMethods.LoadMethodName, ["""{ "intervalMs": 100, "ids": ["harbor-dispatcher"] }"""], false, ct: Ct).GetAsyncEnumerator(Ct);
@@ -160,7 +164,8 @@ public sealed class DispatcherTests
     [Fact]
     public async Task The_Dispatcher_Methods_Are_Offered()
     {
-        using var system = Start("dispatchers-discover");
+        var system = Start("dispatchers-discover");
+        await using var systemEnds = system.TerminatesOnDispose();
         var services = await Plugin(system).DiscoverAsync("akka://embedded", false, Ct);
         var methods = Assert.Single(services, s => s.Name == DispatcherMethods.ServiceName).Methods;
         Assert.False(Assert.Single(methods, m => m.Name == DispatcherMethods.ListMethodName).ServerStreaming);

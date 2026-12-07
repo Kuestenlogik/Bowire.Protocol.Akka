@@ -48,7 +48,8 @@ public sealed class BowireTapModesTests
     [Fact]
     public async Task Global_Default_Mailbox_Taps_An_Ordinary_Actor()
     {
-        using var system = ActorSystem.Create("tap-global", ConfigurationFactory.ParseString(GlobalDefault));
+        var system = ActorSystem.Create("tap-global", ConfigurationFactory.ParseString(GlobalDefault));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var reader = ext.Subscribe(out var token);
         try
@@ -68,7 +69,8 @@ public sealed class BowireTapModesTests
     public async Task Global_Default_Mailbox_Captures_Dead_Letters_Too()
     {
         // #33 — the mode in which this used to be silently off.
-        using var system = ActorSystem.Create("tap-global-dl", ConfigurationFactory.ParseString(GlobalDefault));
+        var system = ActorSystem.Create("tap-global-dl", ConfigurationFactory.ParseString(GlobalDefault));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var reader = ext.Subscribe(out var token);
         try
@@ -90,8 +92,9 @@ public sealed class BowireTapModesTests
         // #36 — the global default plus an actor that asks for the named tap
         // mailbox explicitly. Both are tap mailboxes; neither message may be
         // lost, and neither may arrive twice.
-        using var system = ActorSystem.Create("tap-mixed",
+        var system = ActorSystem.Create("tap-mixed",
             ConfigurationFactory.ParseString(GlobalDefault + "\n" + Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var reader = ext.Subscribe(out var token);
         try
@@ -120,7 +123,8 @@ public sealed class BowireTapModesTests
     {
         // #36 — the many-subscriber path. Each reader has its own channel, so
         // one reading does not take a message away from the other.
-        using var system = ActorSystem.Create("tap-two-readers", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tap-two-readers", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var first = ext.Subscribe(out var t1);
         var second = ext.Subscribe(out var t2);
@@ -144,7 +148,8 @@ public sealed class BowireTapModesTests
     {
         // 2 → 1 → 0: the channel of the one that left is completed, and the
         // extension goes back to "nobody is watching".
-        using var system = ActorSystem.Create("tap-leave", ConfigurationFactory.ParseString(Named));
+        var system = ActorSystem.Create("tap-leave", ConfigurationFactory.ParseString(Named));
+        await using var systemEnds = system.TerminatesOnDispose();
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var staying = ext.Subscribe(out var keep);
         var leaving = ext.Subscribe(out var drop);

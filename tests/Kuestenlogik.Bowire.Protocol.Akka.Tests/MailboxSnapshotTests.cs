@@ -45,7 +45,7 @@ public sealed class MailboxSnapshotTests
         // Declared first, so it is disposed after the system: a held actor may still wait on it.
         using var gate = new ManualResetEventSlim(false);
         var (system, ext) = Start("mb-order");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var gated = new Gated(gate, expected: 10);
         var actor = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "gated");
         // Up first: Tells to an actor not yet started are moved to its mailbox
@@ -72,7 +72,7 @@ public sealed class MailboxSnapshotTests
     public async Task A_Stopped_Actor_Leaves_The_View()
     {
         var (system, ext) = Start("mb-stop");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var actor = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "short-lived");
         await Up(actor);
         Single(ext, actor);
@@ -88,7 +88,7 @@ public sealed class MailboxSnapshotTests
     {
         // The old mailbox's clean-up must take out itself, not its successor.
         var (system, ext) = Start("mb-recreate");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var keeper = system.ActorOf(Props.Create<Keeper>(), "keeper");
         var first = await keeper.Ask<IActorRef>(Keeper.Make, Ct);
         await Up(first);
@@ -107,7 +107,7 @@ public sealed class MailboxSnapshotTests
         // Declared first, so it is disposed after the system: a held actor may still wait on it.
         using var gate = new ManualResetEventSlim(false);
         var (system, ext) = Start("mb-filter");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var gated = new Gated(gate, expected: 2);
         var busy = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "dock-busy");
         var idle = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "dock-idle");
@@ -133,7 +133,7 @@ public sealed class MailboxSnapshotTests
     public async Task The_Mailboxes_Method_Answers_In_The_Invoke_Pane()
     {
         var (system, _) = Start("mb-invoke");
-        using var __ = system;
+        await using var __ = system.TerminatesOnDispose();
         await Up(system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "one"));
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));

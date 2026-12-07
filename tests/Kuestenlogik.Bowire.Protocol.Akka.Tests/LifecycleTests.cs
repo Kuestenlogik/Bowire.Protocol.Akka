@@ -45,7 +45,7 @@ public sealed class LifecycleTests
     public async Task A_Restart_Carries_The_Directive_And_The_Exception_And_Is_Counted()
     {
         var (system, tracker) = Start("lifecycle-restart");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var reader = tracker.Subscribe(new LifecycleFilter(["/user/sup/*"]), out var token)!;
         try
         {
@@ -79,7 +79,7 @@ public sealed class LifecycleTests
     public async Task A_Stop_The_Supervisor_Ordered_Carries_Its_Exception_And_A_Plain_Stop_None()
     {
         var (system, tracker) = Start("lifecycle-stop");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var reader = tracker.Subscribe(new LifecycleFilter(["/user/*/*"]), out var token)!;
         try
         {
@@ -107,7 +107,7 @@ public sealed class LifecycleTests
     public async Task A_Resume_Names_The_Actor_Its_Type_And_The_Exception()
     {
         var (system, tracker) = Start("lifecycle-resume");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var reader = tracker.Subscribe(null, out var token)!;
         try
         {
@@ -130,7 +130,7 @@ public sealed class LifecycleTests
     public async Task The_Filter_Keeps_Out_Other_Actor_Types()
     {
         var (system, tracker) = Start("lifecycle-filter");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         var reader = tracker.Subscribe(new LifecycleFilter(actorTypes: ["Crane"]), out var token)!;
         try
         {
@@ -150,7 +150,7 @@ public sealed class LifecycleTests
     public async Task Restarts_Are_Counted_While_Nobody_Watches()
     {
         var (system, tracker) = Start("lifecycle-unwatched");
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         Assert.True(tracker.Start());
         var worker = await Worker(system, Directive.Restart);
         worker.Tell(Crane.Boom);
@@ -177,7 +177,7 @@ public sealed class LifecycleTests
     public async Task Without_Telemetry_The_Calls_Say_What_Is_Missing()
     {
         var (system, tracker) = Start("lifecycle-off", telemetry: false);
-        using var _ = system;
+        await using var _ = system.TerminatesOnDispose();
         Assert.False(tracker.Start());
         Assert.Null(tracker.Subscribe(null, out var none));
         Assert.Null(none);
@@ -199,7 +199,7 @@ public sealed class LifecycleTests
     public async Task The_Stream_Writes_Camel_Case_Json_Through_The_Protocol()
     {
         var (system, _) = Start("lifecycle-json");
-        using var __ = system;
+        await using var __ = system.TerminatesOnDispose();
         var protocol = new BowireAkkaProtocol();
         protocol.Initialize(new SingleService(system));
 

@@ -119,9 +119,15 @@ public sealed class ManagementSourceTests : IAsyncLifetime
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var app = builder.Build();
         await app.StartAsync(Ct);
-        var url = app.Urls.Single();
-
-        Assert.Empty(await new BowireAkkaRemoteProtocol().DiscoverAsync(url, false, Ct));
+        try
+        {
+            Assert.Empty(await new BowireAkkaRemoteProtocol().DiscoverAsync(app.Urls.Single(), false, Ct));
+        }
+        finally
+        {
+            // Stop before disposing: Kestrel's Dispose stops the server by blocking a thread (#147).
+            await app.StopAsync(CancellationToken.None);
+        }
     }
 
     [Theory]

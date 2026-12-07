@@ -37,7 +37,7 @@ public sealed class TapReplayTests
     private static async Task<BowireRecording> RecordAsync()
     {
         var (system, protocol) = Start("replay-source", "/user/dock-*");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var arrivals = new ConcurrentQueue<object>();
         var dock1 = system.ActorOf(Props.Create(() => new Collector(arrivals)), "dock-1");
         var dock2 = system.ActorOf(Props.Create(() => new Collector(arrivals)), "dock-2");
@@ -91,7 +91,7 @@ public sealed class TapReplayTests
     {
         var recording = await RecordAsync();
         var (system, protocol) = Start("replay-target", "/user/dock-*");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var arrivals = new ConcurrentQueue<object>();
         var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         system.ActorOf(Props.Create(() => new Collector(arrivals, 3, all)), "dock-1");
@@ -119,7 +119,7 @@ public sealed class TapReplayTests
         var recording = await RecordAsync();
         // This system lets messages reach dock-1 only.
         var (system, protocol) = Start("replay-refused", "/user/dock-1");
-        using var owned = system;
+        await using var owned = system.TerminatesOnDispose();
         var arrivals = new ConcurrentQueue<object>();
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         system.ActorOf(Props.Create(() => new Collector(arrivals, 1, first)), "dock-1");

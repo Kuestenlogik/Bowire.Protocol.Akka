@@ -65,6 +65,8 @@ public sealed class McpToolsTests : IAsyncLifetime
     {
         await _client.DisposeAsync();
         await _transport.DisposeAsync();
+        // Stop before disposing: Kestrel's Dispose stops the server by blocking a thread (#147).
+        await _app.StopAsync(CancellationToken.None);
         await _app.DisposeAsync();
         await _system.Terminate();
         _system.Dispose();
