@@ -18,24 +18,24 @@
     <!-- Akka.NET core — IActorRef / Mailbox / Extension contracts.
          Cluster + ClusterClient land here in 0.2.0 when the external-
          transport path ships. -->
-    <PackageVersion Include="Akka" Version="1.5.75" />
-    <PackageVersion Include="Akka.Cluster" Version="1.5.75" />
-    <PackageVersion Include="Akka.Cluster.Sharding" Version="1.5.75" />
-    <PackageVersion Include="Akka.DistributedData" Version="1.5.75" />
-    <PackageVersion Include="Akka.Cluster.Tools" Version="1.5.75" />
+    <PackageVersion Include="Akka" Version="1.5.76" />
+    <PackageVersion Include="Akka.Cluster" Version="1.5.76" />
+    <PackageVersion Include="Akka.Cluster.Sharding" Version="1.5.76" />
+    <PackageVersion Include="Akka.DistributedData" Version="1.5.76" />
+    <PackageVersion Include="Akka.Cluster.Tools" Version="1.5.76" />
     <!-- The persistence inspector (#106): journals through Akka.Persistence.Query. -->
-    <PackageVersion Include="Akka.Persistence" Version="1.5.75" />
-    <PackageVersion Include="Akka.Persistence.Query" Version="1.5.75" />
-    <PackageVersion Include="Akka.Streams" Version="1.5.75" />
+    <PackageVersion Include="Akka.Persistence" Version="1.5.76" />
+    <PackageVersion Include="Akka.Persistence.Query" Version="1.5.76" />
+    <PackageVersion Include="Akka.Streams" Version="1.5.76" />
 
     <!-- Test-only -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <!-- Akka.TestKit: probes for the remote relay's actors (Remote.Tests),
          through the plain TestKitBase with xunit assertions (XunitTestKit)
          — Akka.TestKit.Xunit3 doesn't exist, the xunit2 base would conflict
          with xunit.v3. -->
-    <PackageVersion Include="Akka.TestKit" Version="1.5.75" />
+    <PackageVersion Include="Akka.TestKit" Version="1.5.76" />
     <!-- Tests only (#131): a host with Akka.Management started, for the
          CLI to find the relay and the seed nodes through. -->
     <PackageVersion Include="Akka.Management" Version="1.5.73" />
@@ -45,7 +45,7 @@
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <!-- Tests only (#106): the journals the persistence inspector is tested
          against, the in-memory one and a SQL one on SQLite. -->
-    <PackageVersion Include="Akka.Persistence.Query.InMemory" Version="1.5.75" />
+    <PackageVersion Include="Akka.Persistence.Query.InMemory" Version="1.5.76" />
     <PackageVersion Include="Akka.Persistence.Sql" Version="1.5.73" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <!-- XPlat coverage collector — drives the dotnet test coverage
