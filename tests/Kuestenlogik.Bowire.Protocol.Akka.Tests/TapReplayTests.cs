@@ -135,6 +135,7 @@ public sealed class TapReplayTests
         Assert.Contains("refused", outcome.Error, StringComparison.Ordinal);
         Assert.Contains("/user/dock-2", outcome.Error, StringComparison.Ordinal);
         Assert.Contains("is not an actor this system allows messages to", outcome.Error, StringComparison.Ordinal);
+        Assert.Contains("'/user/dock-2'", outcome.Error, StringComparison.Ordinal); // #146: not escaped as \u0027
         await first.Task.WaitAsync(Ct);
         Assert.Equal<object>(["dock-1: berth 4 free"], [.. arrivals]);
     }

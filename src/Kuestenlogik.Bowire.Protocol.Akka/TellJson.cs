@@ -1,6 +1,8 @@
 // Copyright 2026 Küstenlogik
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka;
@@ -37,4 +39,12 @@ internal sealed record ObservedType(
 [JsonSerializable(typeof(TellReply))]
 [JsonSerializable(typeof(AskAnswer))]
 [JsonSerializable(typeof(List<ObservedType>))]
-internal sealed partial class TellJson : JsonSerializerContext;
+internal sealed partial class TellJson : JsonSerializerContext
+{
+    /// <summary>
+    /// #146 — what Tell answers is read as text (a flow's Replay error, the
+    /// MCP answer), so quotes in a reason stay quotes rather than <c>'</c>.
+    /// The answers are JSON bodies, never embedded in HTML or script.
+    /// </summary>
+    internal static TellJson Answers { get; } = new(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+}

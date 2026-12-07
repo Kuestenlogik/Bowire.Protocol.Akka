@@ -64,7 +64,7 @@ internal sealed class BowireTellChannel : IBowireChannel
         var (target, refusal) = TellGateway.Resolve(_system, _extension.TellPolicy, jsonMessage);
         if (target is null)
         {
-            _responses.Writer.TryWrite(JsonSerializer.Serialize(new TellRefusal(refusal!), TellJson.Default.TellRefusal));
+            _responses.Writer.TryWrite(JsonSerializer.Serialize(new TellRefusal(refusal!), TellJson.Answers.TellRefusal));
             return Task.FromResult(false);
         }
         _extension.AuditTell(target);
@@ -109,7 +109,7 @@ internal sealed class BowireTellChannel : IBowireChannel
                     MessageType: message.GetType().FullName ?? "<null>",
                     Payload: message.ToString() ?? string.Empty,
                     PayloadJson: PayloadRenderer.Render(system, message, PayloadFormat.Auto),
-                    Timestamp: DateTime.UtcNow), TellJson.Default.TellReply));
+                    Timestamp: DateTime.UtcNow), TellJson.Answers.TellReply));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

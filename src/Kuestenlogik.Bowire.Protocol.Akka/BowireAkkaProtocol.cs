@@ -296,7 +296,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
                 .Select(t => new ObservedType(t.Name, t.Count, allowed?.ContainsKey(t.Name) == true))
                 .ToList();
             return Task.FromResult(new InvokeResult(
-                Response: JsonSerializer.Serialize(types, TellJson.Default.ListObservedType),
+                Response: JsonSerializer.Serialize(types, TellJson.Answers.ListObservedType),
                 DurationMs: 0,
                 Status: "OK",
                 Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
@@ -539,16 +539,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         {
             extension.AuditTell(target);
             target.Selection.Tell(target.Message, ActorRefs.NoSender);
-            return Result(JsonSerializer.Serialize(new TellSent(true, target.Path), TellJson.Default.TellSent), "OK");
+            return Result(JsonSerializer.Serialize(new TellSent(true, target.Path), TellJson.Answers.TellSent), "OK");
         }
 
         // Waiting for the reply is an ask, paired in the tap like Tap/Ask's (#104).
         var asked = await AskGateway.AskAsync(ext, extension, target, timeout, ct).ConfigureAwait(false);
         return Result(JsonSerializer.Serialize(
             new TellAnswered(true, target.Path, asked.Reply, asked.TimedOut ? $"No reply within {timeout} ms." : null),
-            TellJson.Default.TellAnswered), "OK");
+            TellJson.Answers.TellAnswered), "OK");
 
-        InvokeResult Refused(string reason) => Result(JsonSerializer.Serialize(new TellRefusal(reason), TellJson.Default.TellRefusal), "refused");
+        InvokeResult Refused(string reason) => Result(JsonSerializer.Serialize(new TellRefusal(reason), TellJson.Answers.TellRefusal), "refused");
 
         InvokeResult Result(string response, string status) => new(
             Response: response,
@@ -566,16 +566,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
     {
         var body = jsonMessages is { Count: > 0 } ? jsonMessages[0] : "{}";
         if (_system is not ExtendedActorSystem ext)
-            return Answer(JsonSerializer.Serialize(new TellRefusal("No actor system is attached."), TellJson.Default.TellRefusal), "refused", 0);
+            return Answer(JsonSerializer.Serialize(new TellRefusal("No actor system is attached."), TellJson.Answers.TellRefusal), "refused", 0);
         var extension = BowireAkkaExtensionProvider.Instance.Apply(ext);
         var (target, refusal) = TellGateway.Resolve(ext, extension.TellPolicy, body);
         if (target is null)
-            return Answer(JsonSerializer.Serialize(new TellRefusal(refusal!), TellJson.Default.TellRefusal), "refused", 0);
+            return Answer(JsonSerializer.Serialize(new TellRefusal(refusal!), TellJson.Answers.TellRefusal), "refused", 0);
 
         int timeout;
         using (var doc = JsonDocument.Parse(body)) timeout = AskGateway.Timeout(doc.RootElement, "timeoutMs");
         var answer = await AskGateway.AskAsync(ext, extension, target, timeout, ct).ConfigureAwait(false);
-        return Answer(JsonSerializer.Serialize(answer, TellJson.Default.AskAnswer), answer.TimedOut ? "Timeout" : "OK", (long)answer.RoundTripMs);
+        return Answer(JsonSerializer.Serialize(answer, TellJson.Answers.AskAnswer), answer.TimedOut ? "Timeout" : "OK", (long)answer.RoundTripMs);
 
         static InvokeResult Answer(string response, string status, long ms) => new(
             Response: response,
