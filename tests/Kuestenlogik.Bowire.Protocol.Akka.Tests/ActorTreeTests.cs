@@ -8,21 +8,21 @@ using Akka.Configuration;
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
 /// <summary>The live actor hierarchy (#100): children by page, and what each node says about its actor.</summary>
-public sealed class ActorTreeTests
+public sealed class ActorTreeTests() : AkkaTestKit("tree")
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (ActorSystem System, BowireAkkaExtension Extension) Start(string name, string hocon = "")
+    // The class's system, or one from its own HOCON.
+    private (ActorSystem System, BowireAkkaExtension Extension) Start(string? hocon = null)
     {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString(hocon));
+        var system = hocon is null ? Sys : Another("tree-hocon", ConfigurationFactory.ParseString(hocon));
         return (system, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system));
     }
 
     [Fact]
-    public async Task The_Root_Has_The_Two_Guardians()
+    public void The_Root_Has_The_Two_Guardians()
     {
-        var (system, ext) = Start("tree-root");
-        await using var _ = system.TerminatesOnDispose();
+        var (_, ext) = Start();
         var page = ext.Tree.Children("/", 0, null);
         Assert.Equal("/", page.Parent!.Name);
         Assert.Equal(["system", "user"], page.Nodes.Select(n => n.Name));
@@ -32,8 +32,7 @@ public sealed class ActorTreeTests
     [Fact]
     public async Task User_Lists_The_Actors_In_Name_Order_With_Type_And_Children()
     {
-        var (system, ext) = Start("tree-user");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var parent = system.ActorOf(Props.Create(() => new Berth()), "berth-b");
         system.ActorOf(Props.Create(() => new Berth()), "berth-a");
         await parent.Ask<IActorRef>(Berth.SpawnChild, Ct);
@@ -47,15 +46,14 @@ public sealed class ActorTreeTests
         Assert.False(b.Tapped);
         Assert.False(b.TellAllowed);
 
-        var child = Assert.Single(ext.Tree.Children("akka://tree-user/user/berth-b", 0, null).Nodes);
+        var child = Assert.Single(ext.Tree.Children($"akka://{system.Name}/user/berth-b", 0, null).Nodes);
         Assert.Equal("/user/berth-b/child", child.Path);
     }
 
     [Fact]
     public async Task The_Mailbox_Depth_Is_What_Waits_Behind_A_Busy_Actor()
     {
-        var (system, ext) = Start("tree-depth");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var busy = system.ActorOf(Props.Create(() => new Berth()), "busy");
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var gate = new SemaphoreSlim(0);
@@ -65,13 +63,14 @@ public sealed class ActorTreeTests
 
         Assert.Equal(3, Assert.Single(ext.Tree.Children("/user", 0, null).Nodes).MailboxDepth);
         gate.Release();
+        // Its answer comes after the queued messages: the gate is no longer in use when it is disposed.
+        await busy.Ask<ActorIdentity>(new Identify(null), Ct);
     }
 
     [Fact]
-    public async Task Pages_Follow_Each_Other_By_Name_And_A_New_Child_Before_The_Token_Is_Not_Shown_Twice()
+    public void Pages_Follow_Each_Other_By_Name_And_A_New_Child_Before_The_Token_Is_Not_Shown_Twice()
     {
-        var (system, ext) = Start("tree-pages");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         foreach (var name in new[] { "d", "b", "e", "a", "c" }) system.ActorOf(Props.Create(() => new Berth()), name);
 
         var first = ext.Tree.Children("/user", 2, null);
@@ -92,10 +91,9 @@ public sealed class ActorTreeTests
     [InlineData("/user/*")]
     [InlineData("/user/../system")]
     [InlineData("akka://elsewhere/user")]
-    public async Task A_Path_That_Names_No_Single_Actor_Here_Has_No_Parent(string path)
+    public void A_Path_That_Names_No_Single_Actor_Here_Has_No_Parent(string path)
     {
-        var (system, ext) = Start("tree-missing-" + Math.Abs(path.GetHashCode(StringComparison.Ordinal)));
-        await using var _ = system.TerminatesOnDispose();
+        var (_, ext) = Start();
         var page = ext.Tree.Children(path, 0, null);
         Assert.Null(page.Parent);
         Assert.Empty(page.Nodes);
@@ -104,11 +102,10 @@ public sealed class ActorTreeTests
     [Fact]
     public async Task A_Node_Shows_Its_Restarts_Its_Tap_And_Whether_Tell_Reaches_It()
     {
-        var (system, ext) = Start("tree-flags", """
+        var (system, ext) = Start("""
             akka.actor.telemetry.enabled = on
             akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
             """);
-        await using var _ = system.TerminatesOnDispose();
         ext.EnableTell(TellPolicy.FromTypeInfos(["/user/crane"], [TellPolicy.ReflectionTypeInfo(typeof(string))]));
         var reader = ext.Lifecycle.Subscribe(new LifecycleFilter(["/user/crane"]), out var token)!;
         try
@@ -131,8 +128,7 @@ public sealed class ActorTreeTests
     [Fact]
     public async Task The_Protocol_Answers_A_Page_As_Camel_Case_Json_And_Not_Found_For_No_Actor()
     {
-        var (system, _) = Start("tree-json");
-        await using var __ = system.TerminatesOnDispose();
+        var (system, _) = Start();
         system.ActorOf(Props.Create(() => new Berth()), "dock");
         var protocol = new BowireAkkaProtocol();
         protocol.Initialize(new SingleService(system));

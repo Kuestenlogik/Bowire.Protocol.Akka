@@ -15,7 +15,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// <c>traceparent</c>, and a send from the workbench runs inside the call's
 /// trace.
 /// </summary>
-public sealed class TraceContextTests
+public sealed class TraceContextTests() : AkkaTestKit("trace", ConfigurationFactory.ParseString(TapHocon))
 {
     private const string TapHocon = """
         akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
@@ -26,9 +26,9 @@ public sealed class TraceContextTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<(ActorSystem System, BowireAkkaExtension Extension, BowireAkkaProtocol Protocol, IActorRef Dock)> Start(string name)
+    private async Task<(BowireAkkaExtension Extension, BowireAkkaProtocol Protocol, IActorRef Dock)> Start()
     {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString(TapHocon));
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         ext.EnableTell(TellPolicy.FromTypeInfos(["/user/dock"], [TellPolicy.ReflectionTypeInfo(typeof(string))]));
         var protocol = new BowireAkkaProtocol();
@@ -36,7 +36,7 @@ public sealed class TraceContextTests
         var dock = system.ActorOf(Props.Create(() => new Sink()), "dock");
         // Running before anything is told: a starting actor's messages reach the tap late.
         await dock.Ask<ActorIdentity>(new Identify(null), cancellationToken: Ct);
-        return (system, ext, protocol, dock);
+        return (ext, protocol, dock);
     }
 
     private static async Task<TappedMessage> NextTo(ChannelReader<TappedMessage> reader, string payload)
@@ -53,8 +53,7 @@ public sealed class TraceContextTests
     [Fact]
     public async Task A_Message_Sent_Inside_An_Activity_Carries_Its_Traceparent()
     {
-        var (system, ext, _, dock) = await Start("trace-activity");
-        await using var owned = system.TerminatesOnDispose();
+        var (ext, _, dock) = await Start();
         var reader = ext.Subscribe(out var token);
         try
         {
@@ -83,8 +82,7 @@ public sealed class TraceContextTests
     [Fact]
     public async Task A_Tell_From_The_Workbench_Runs_In_The_Calls_Trace_And_Leaves_The_Caller_As_It_Was()
     {
-        var (system, ext, protocol, _) = await Start("trace-tell");
-        await using var owned = system.TerminatesOnDispose();
+        var (ext, protocol, _) = await Start();
         var reader = ext.Subscribe(out var token);
         try
         {
@@ -109,8 +107,7 @@ public sealed class TraceContextTests
     [Fact]
     public async Task Each_Tell_On_The_Channel_Runs_In_The_Channels_Trace()
     {
-        var (system, ext, protocol, _) = await Start("trace-channel");
-        await using var owned = system.TerminatesOnDispose();
+        var (ext, protocol, _) = await Start();
         var reader = ext.Subscribe(out var token);
         try
         {
@@ -134,8 +131,7 @@ public sealed class TraceContextTests
     [InlineData("not-a-traceparent")]
     public async Task A_Call_Without_A_Valid_Traceparent_Sends_Outside_Any_Trace(string? traceParent)
     {
-        var (system, ext, protocol, _) = await Start("trace-none");
-        await using var owned = system.TerminatesOnDispose();
+        var (ext, protocol, _) = await Start();
         var reader = ext.Subscribe(out var token);
         try
         {

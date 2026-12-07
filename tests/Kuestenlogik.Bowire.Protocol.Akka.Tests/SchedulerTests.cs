@@ -11,7 +11,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// #108 — the messages scheduled through the system scheduler, seen through
 /// <see cref="BowireScheduler"/>. Waits are the recipients' own receipts.
 /// </summary>
-public sealed class SchedulerTests
+public sealed class SchedulerTests() : AkkaTestKit("scheduler", ConfigurationFactory.ParseString(Hocon))
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -19,11 +19,10 @@ public sealed class SchedulerTests
 
     private static readonly string[] DockNames = ["dock-1", "dock-2", "dock-3"];
 
-    private static ActorSystem Start(string name, string extra = "") => ActorSystem.Create(name, ConfigurationFactory.ParseString($$"""
+    private const string Hocon = """
         akka.loglevel = WARNING
         akka.scheduler.implementation = "Kuestenlogik.Bowire.Protocol.Akka.BowireScheduler, Kuestenlogik.Bowire.Protocol.Akka"
-        {{extra}}
-        """));
+        """;
 
     private static BowireAkkaProtocol Plugin(ActorSystem system)
     {
@@ -47,8 +46,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task Without_The_Bowire_Scheduler_The_Answer_Says_What_To_Set()
     {
-        var system = ActorSystem.Create("scheduler-off", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Another("scheduler-off", ConfigurationFactory.ParseString("akka.loglevel = WARNING"));
         var result = await Plugin(system).InvokeAsync("akka://embedded", SchedulerMethods.ServiceName, SchedulerMethods.ScheduledMethodName,
             ["{}"], false, ct: Ct);
 
@@ -60,8 +58,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task A_Scheduled_Tell_Shows_Its_Recipient_Type_Due_Time_And_Repeat()
     {
-        var system = Start("scheduler-shown");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var dock = system.ActorOf(Props.Create(() => new Receiver(null)), "dock");
         var before = DateTime.UtcNow;
         system.Scheduler.ScheduleTellOnce(Later, dock, new PortCall(17, "Nordstern"), ActorRefs.NoSender);
@@ -83,8 +80,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task A_One_Off_That_Was_Sent_Or_Cancelled_Is_Gone()
     {
-        var system = Start("scheduler-gone");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var received = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dock = system.ActorOf(Props.Create(() => new Receiver(received)), "dock");
         var cancelled = system.Scheduler.ScheduleTellOnceCancelable(Later, dock, "never", ActorRefs.NoSender);
@@ -98,8 +94,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task A_Repeating_Tell_Counts_How_Often_It_Fired_Until_Cancelled()
     {
-        var system = Start("scheduler-repeat");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var twice = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dock = system.ActorOf(Props.Create(() => new Receiver(twice, 2)), "dock");
         var repeating = system.Scheduler.ScheduleTellRepeatedlyCancelable(TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20), dock, "tick", ActorRefs.NoSender);
@@ -115,8 +110,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task An_Actor_Timer_Shows_With_Its_Key()
     {
-        var system = Start("scheduler-timer");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var clock = system.ActorOf(Props.Create(() => new Clock()), "clock");
         await clock.Ask<ActorIdentity>(new Identify(null), Ct);
 
@@ -128,8 +122,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task The_Filters_Narrow_And_The_Pages_Follow_The_Order_Of_Scheduling()
     {
-        var system = Start("scheduler-pages");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var docks = DockNames.Select(n => system.ActorOf(Props.Create(() => new Receiver(null)), n)).ToList();
         var master = system.ActorOf(Props.Create(() => new Receiver(null)), "harbor-master");
         foreach (var dock in docks) system.Scheduler.ScheduleTellOnce(Later, dock, new PortCall(1, dock.Path.Name), ActorRefs.NoSender);
@@ -156,8 +149,8 @@ public sealed class SchedulerTests
     [Fact]
     public async Task Past_The_Bound_A_Tell_Is_Still_Sent_And_Counted_As_Not_Recorded()
     {
-        var system = Start("scheduler-bound", "bowire.akka.scheduler.max-entries = 2");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Another("scheduler-bound", ConfigurationFactory.ParseString("bowire.akka.scheduler.max-entries = 2")
+            .WithFallback(ConfigurationFactory.ParseString(Hocon)));
         var received = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dock = system.ActorOf(Props.Create(() => new Receiver(received)), "dock");
         system.Scheduler.ScheduleTellOnce(Later, dock, "one", ActorRefs.NoSender);
@@ -184,8 +177,7 @@ public sealed class SchedulerTests
     [Fact]
     public async Task The_Scheduler_Method_Is_Offered()
     {
-        var system = Start("scheduler-discover");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var services = await Plugin(system).DiscoverAsync("akka://embedded", false, Ct);
         var method = Assert.Single(Assert.Single(services, s => s.Name == SchedulerMethods.ServiceName).Methods);
         Assert.Equal(SchedulerMethods.ScheduledMethodName, method.Name);

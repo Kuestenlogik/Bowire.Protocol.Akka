@@ -5,13 +5,12 @@ using Akka.Actor;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
-public sealed class BowireDeadLetterTests
+public sealed class BowireDeadLetterTests() : AkkaTestKit("deadletter")
 {
     [Fact]
     public async Task Subscriber_ReceivesDeadLetter_FromEventStream()
     {
-        var system = ActorSystem.Create("test-deadletter");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
 
         var reader = ext.Subscribe(out var token);

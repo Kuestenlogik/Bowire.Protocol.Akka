@@ -13,7 +13,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// Every duration is checked against one the test measured itself around a
 /// held actor, so the checks are inequalities that cannot race.
 /// </summary>
-public sealed class MessageTimingTests
+public sealed class MessageTimingTests() : AkkaTestKit("timing", ConfigurationFactory.ParseString(TapHocon))
 {
     private const string TapHocon = """
         akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
@@ -21,11 +21,8 @@ public sealed class MessageTimingTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (ActorSystem System, BowireAkkaExtension Extension) Start(string name)
-    {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString(TapHocon));
-        return (system, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system));
-    }
+    private (ActorSystem System, BowireAkkaExtension Extension) Start() =>
+        (Sys, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)Sys));
 
     private static async Task<TappedMessage> Processed(ChannelReader<TappedMessage> reader, string payload)
     {
@@ -57,8 +54,7 @@ public sealed class MessageTimingTests
     [Fact]
     public async Task A_Slow_Handler_Shows_In_The_Processing_Time()
     {
-        var (system, ext) = Start("timing-slow");
-        await using var owned = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var reader = ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
         try
@@ -82,8 +78,7 @@ public sealed class MessageTimingTests
     [Fact]
     public async Task Messages_Behind_A_Busy_Actor_Show_The_Wait()
     {
-        var (system, ext) = Start("timing-backlog");
-        await using var owned = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var reader = ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
         try
@@ -113,8 +108,7 @@ public sealed class MessageTimingTests
     [Fact]
     public async Task Throughput_Carries_Average_And_P95_Of_Both()
     {
-        var (system, ext) = Start("timing-throughput");
-        await using var owned = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var counter = ext.StartCounting();
         // The reader is the handshake: the counter has a timing before its processed event goes out.
@@ -144,8 +138,7 @@ public sealed class MessageTimingTests
     [Fact]
     public async Task Only_A_Reader_That_Asked_Gets_Processed_Events()
     {
-        var (system, ext) = Start("timing-optin");
-        await using var owned = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var plain = ext.Subscribe(out var plainToken);
         var timed = ext.Subscribe(null, PayloadFormat.None, timings: true, out var timedToken);
@@ -166,8 +159,7 @@ public sealed class MessageTimingTests
     [Fact]
     public async Task The_Mailbox_View_Shows_The_Messages_Themselves_While_Timed()
     {
-        var (system, ext) = Start("timing-peek");
-        await using var owned = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var crane = system.ActorOf(Props.Create(() => new Crane()), "crane");
         var reader = ext.Subscribe(null, PayloadFormat.None, timings: true, out var token);
         try
@@ -191,10 +183,9 @@ public sealed class MessageTimingTests
     }
 
     [Fact]
-    public async Task Nobody_Watching_Means_No_Timings()
+    public void Nobody_Watching_Means_No_Timings()
     {
-        var (system, ext) = Start("timing-idle");
-        await using var owned = system.TerminatesOnDispose();
+        var (_, ext) = Start();
         Assert.False(ext.HasSubscribers);
         Assert.False(ext.WantsTimings);
         var counter = ext.StartCounting();

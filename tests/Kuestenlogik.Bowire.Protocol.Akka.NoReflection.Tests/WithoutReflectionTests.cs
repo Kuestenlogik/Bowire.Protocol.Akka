@@ -15,11 +15,11 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.NoReflection.Tests;
 /// rendered from its type info, and any other keeps its string rendering.
 /// Waits are the streams' own frames and the actors' own messages.
 /// </summary>
-public sealed class WithoutReflectionTests
+public sealed class WithoutReflectionTests() : AkkaTestKit("noreflect", Setup())
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ActorSystem Start(string name)
+    private static ActorSystemSetup Setup()
     {
         var config = ConfigurationFactory.ParseString("""
             akka.loglevel = WARNING
@@ -29,7 +29,7 @@ public sealed class WithoutReflectionTests
               message-types = ["Kuestenlogik.Bowire.Protocol.Akka.NoReflection.Tests.PortCall"]
             }
             """);
-        return ActorSystem.Create(name, BootstrapSetup.Create().WithConfig(config).And(new BowireAkkaSetup(HarborJson.Default.PortCall)));
+        return BootstrapSetup.Create().WithConfig(config).And(new BowireAkkaSetup(HarborJson.Default.PortCall));
     }
 
     private static BowireAkkaProtocol Plugin(ActorSystem system)
@@ -49,8 +49,7 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task The_Tap_Renders_A_Registered_Type_From_Its_Type_Info_And_Any_Other_As_A_String()
     {
-        var system = Start("noreflect-tap");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var dock = Dock(system);
         await using var frames = Plugin(system).InvokeStreamAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.MonitorMethodName, ["""{ "paths": ["/user/dock"], "payloadFormat": "auto" }"""], false, ct: Ct)
@@ -76,8 +75,7 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task Tell_Reads_The_Message_Through_The_Registered_Type_Info()
     {
-        var system = Start("noreflect-tell");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var arrived = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         Dock(system, arrived);
         await using var channel = (await Plugin(system).OpenChannelAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
@@ -90,8 +88,7 @@ public sealed class WithoutReflectionTests
     [Fact]
     public async Task The_Mailboxes_Answer_Arrives()
     {
-        var system = Start("noreflect-mailboxes");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         // Up, so its mailbox, made with its cell, is in the view.
         await Dock(system).Ask<ActorIdentity>(new Identify(null), Ct);
         var result = await Plugin(system).InvokeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
@@ -99,14 +96,13 @@ public sealed class WithoutReflectionTests
 
         Assert.Equal("OK", result.Status);
         using var doc = JsonDocument.Parse(result.Response!);
-        Assert.Equal("akka://noreflect-mailboxes/user/dock", Assert.Single(doc.RootElement.EnumerateArray()).GetProperty("Path").GetString());
+        Assert.Equal($"akka://{system.Name}/user/dock", Assert.Single(doc.RootElement.EnumerateArray()).GetProperty("Path").GetString());
     }
 
     [Fact]
     public async Task The_Throughput_Answer_Arrives()
     {
-        var system = Start("noreflect-throughput");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var dock = Dock(system);
         await using var frames = Plugin(system).InvokeStreamAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
             BowireAkkaProtocol.ThroughputMethodName, ["""{ "intervalMs": 100 }"""], false, ct: Ct)

@@ -12,7 +12,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// Actors starting, stopping, restarting and resuming (#101), from Akka's own
 /// telemetry and the supervisors' failure log.
 /// </summary>
-public sealed class LifecycleTests
+public sealed class LifecycleTests() : AkkaTestKit("lifecycle", Telemetry)
 {
     private static readonly Config Telemetry = ConfigurationFactory.ParseString("akka.actor.telemetry.enabled = on");
 
@@ -20,9 +20,10 @@ public sealed class LifecycleTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (ActorSystem System, LifecycleTracker Tracker) Start(string name, bool telemetry = true)
+    // The class's system with telemetry, or one without it.
+    private (ActorSystem System, LifecycleTracker Tracker) Start(bool telemetry = true)
     {
-        var system = telemetry ? ActorSystem.Create(name, Telemetry) : ActorSystem.Create(name);
+        var system = telemetry ? Sys : Another("lifecycle-off");
         return (system, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).Lifecycle);
     }
 
@@ -44,8 +45,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task A_Restart_Carries_The_Directive_And_The_Exception_And_Is_Counted()
     {
-        var (system, tracker) = Start("lifecycle-restart");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, tracker) = Start();
         var reader = tracker.Subscribe(new LifecycleFilter(["/user/sup/*"]), out var token)!;
         try
         {
@@ -78,8 +78,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task A_Stop_The_Supervisor_Ordered_Carries_Its_Exception_And_A_Plain_Stop_None()
     {
-        var (system, tracker) = Start("lifecycle-stop");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, tracker) = Start();
         var reader = tracker.Subscribe(new LifecycleFilter(["/user/*/*"]), out var token)!;
         try
         {
@@ -106,8 +105,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task A_Resume_Names_The_Actor_Its_Type_And_The_Exception()
     {
-        var (system, tracker) = Start("lifecycle-resume");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, tracker) = Start();
         var reader = tracker.Subscribe(null, out var token)!;
         try
         {
@@ -129,8 +127,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task The_Filter_Keeps_Out_Other_Actor_Types()
     {
-        var (system, tracker) = Start("lifecycle-filter");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, tracker) = Start();
         var reader = tracker.Subscribe(new LifecycleFilter(actorTypes: ["Crane"]), out var token)!;
         try
         {
@@ -149,8 +146,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task Restarts_Are_Counted_While_Nobody_Watches()
     {
-        var (system, tracker) = Start("lifecycle-unwatched");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, tracker) = Start();
         Assert.True(tracker.Start());
         var worker = await Worker(system, Directive.Restart);
         worker.Tell(Crane.Boom);
@@ -176,8 +172,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task Without_Telemetry_The_Calls_Say_What_Is_Missing()
     {
-        var (system, tracker) = Start("lifecycle-off", telemetry: false);
-        await using var _ = system.TerminatesOnDispose();
+        var (system, tracker) = Start(telemetry: false);
         Assert.False(tracker.Start());
         Assert.Null(tracker.Subscribe(null, out var none));
         Assert.Null(none);
@@ -198,8 +193,7 @@ public sealed class LifecycleTests
     [Fact]
     public async Task The_Stream_Writes_Camel_Case_Json_Through_The_Protocol()
     {
-        var (system, _) = Start("lifecycle-json");
-        await using var __ = system.TerminatesOnDispose();
+        var (system, _) = Start();
         var protocol = new BowireAkkaProtocol();
         protocol.Initialize(new SingleService(system));
 

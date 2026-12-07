@@ -10,13 +10,14 @@ using Akka.Event;
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
 /// <summary>The actor system's own log events (#102): levels, sources, paths, exceptions.</summary>
-public sealed class LogTapTests
+public sealed class LogTapTests() : AkkaTestKit("log", ConfigurationFactory.ParseString("akka.loglevel = DEBUG"))
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (ActorSystem System, LogTap Log) Start(string name, string level = "DEBUG")
+    // The class's system logs at Debug; another level takes a system of its own.
+    private (ActorSystem System, LogTap Log) Start(string? level = null)
     {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString($"akka.loglevel = {level}"));
+        var system = level is null ? Sys : Another("log-" + level, ConfigurationFactory.ParseString($"akka.loglevel = {level}"));
         return (system, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).Log);
     }
 
@@ -37,8 +38,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task Events_Below_The_Minimum_Level_Are_Left_Out()
     {
-        var (system, log) = Start("log-levels");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, log) = Start();
         var harbor = system.ActorOf(Props.Create(() => new Harbor()), "harbor");
         var reader = log.Subscribe(new LogFilter(LogLevel.WarningLevel), out var token);
         try
@@ -64,8 +64,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task A_Path_Filter_Lets_Through_Only_That_Actor()
     {
-        var (system, log) = Start("log-paths");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, log) = Start();
         var a = system.ActorOf(Props.Create(() => new Harbor()), "dock-a");
         var b = system.ActorOf(Props.Create(() => new Harbor()), "dock-b");
         var reader = log.Subscribe(new LogFilter(paths: ["/user/dock-b"]), out var token);
@@ -84,8 +83,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task A_Source_Filter_Matches_The_Logging_Type_Too()
     {
-        var (system, log) = Start("log-sources");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, log) = Start();
         var harbor = system.ActorOf(Props.Create(() => new Harbor()), "harbor");
         var reader = log.Subscribe(new LogFilter(sources: ["Harbor"]), out var token);
         try
@@ -104,8 +102,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task An_Event_Outside_Any_Actor_Has_No_Path()
     {
-        var (system, log) = Start("log-outside");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, log) = Start();
         var reader = log.Subscribe(null, out var token);
         try
         {
@@ -123,8 +120,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task An_Exception_Comes_With_Its_Type_Message_And_Cause()
     {
-        var (system, log) = Start("log-exception");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, log) = Start();
         var harbor = system.ActorOf(Props.Create(() => new Harbor()), "harbor");
         var reader = log.Subscribe(null, out var token);
         try
@@ -145,8 +141,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task The_Stream_Leaves_The_Systems_Log_Level_As_It_Was()
     {
-        var (system, log) = Start("log-unchanged", level: "INFO");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, log) = Start(level: "INFO");
         var harbor = system.ActorOf(Props.Create(() => new Harbor()), "harbor");
         var reader = log.Subscribe(null, out var token);
         try
@@ -167,8 +162,7 @@ public sealed class LogTapTests
     [Fact]
     public async Task The_Protocol_Streams_Camel_Case_Json_And_Reads_The_Level_By_Name()
     {
-        var (system, _) = Start("log-json");
-        await using var __ = system.TerminatesOnDispose();
+        var (system, _) = Start();
         var harbor = system.ActorOf(Props.Create(() => new Harbor()), "harbor");
         var protocol = new BowireAkkaProtocol();
         protocol.Initialize(new SingleService(system));

@@ -15,6 +15,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Akka.TestKit.Xunit" />
     <PackageReference Include="Akka" />
     <PackageReference Include="Kuestenlogik.Bowire" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
@@ -23,6 +24,6 @@
     <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka\Kuestenlogik.Bowire.Protocol.Akka.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\Shared\ActorSystemTermination.cs" Link="Shared\ActorSystemTermination.cs" />
+    <Compile Include="..\Shared\AkkaTestKit.cs" Link="Shared\AkkaTestKit.cs" />
   </ItemGroup>
 </Project>

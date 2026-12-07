@@ -17,7 +17,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// last extension test shows why that matters — a message that was asked for
 /// survives a flood of ones that were not.
 /// </remarks>
-public sealed class TapFilterTests
+public sealed class TapFilterTests() : AkkaTestKit("filter", ConfigurationFactory.ParseString(Named))
 {
     private const string Named = """
         akka.actor.bowire-tap = {
@@ -131,8 +131,7 @@ public sealed class TapFilterTests
     [Fact]
     public async Task A_Filtered_Reader_Gets_Its_Actors_While_An_Unfiltered_One_Gets_All()
     {
-        var system = ActorSystem.Create("filter-two", ConfigurationFactory.ParseString(Named));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var docks = ext.Subscribe(new TapFilter(paths: ["/user/dock-*"]), out var t1);
         var all = ext.Subscribe(out var t2);
@@ -161,8 +160,7 @@ public sealed class TapFilterTests
     {
         // Unfiltered, the rare message would be the oldest of 5001 in a
         // 1024-slot drop-oldest channel — gone before anybody reads.
-        var system = ActorSystem.Create("filter-flood", ConfigurationFactory.ParseString(Named));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var rare = ext.Subscribe(new TapFilter(messageTypes: ["String"]), out var token);
         try
@@ -182,8 +180,7 @@ public sealed class TapFilterTests
     [Fact]
     public async Task The_Monitor_Stream_Applies_The_Filter_From_Its_Request()
     {
-        var system = ActorSystem.Create("filter-stream", ConfigurationFactory.ParseString(Named));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var a = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "a");

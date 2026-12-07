@@ -16,7 +16,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// taking anything off, and the tests hold that a blocked actor, once
 /// released, still processes every message in the order it was sent.
 /// </remarks>
-public sealed class MailboxSnapshotTests
+public sealed class MailboxSnapshotTests() : AkkaTestKit("mailbox", ConfigurationFactory.ParseString(Named))
 {
     private const string Named = """
         akka.actor.bowire-tap = {
@@ -24,11 +24,8 @@ public sealed class MailboxSnapshotTests
         }
         """;
 
-    private static (ActorSystem System, BowireAkkaExtension Ext) Start(string name)
-    {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString(Named));
-        return (system, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system));
-    }
+    private (ActorSystem System, BowireAkkaExtension Ext) Start() =>
+        (Sys, BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)Sys));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,10 +39,8 @@ public sealed class MailboxSnapshotTests
     [Fact]
     public async Task The_Head_Shows_What_Waits_And_The_Actor_Still_Gets_All_Of_It_In_Order()
     {
-        // Declared first, so it is disposed after the system: a held actor may still wait on it.
         using var gate = new ManualResetEventSlim(false);
-        var (system, ext) = Start("mb-order");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var gated = new Gated(gate, expected: 10);
         var actor = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "gated");
         // Up first: Tells to an actor not yet started are moved to its mailbox
@@ -71,8 +66,7 @@ public sealed class MailboxSnapshotTests
     [Fact]
     public async Task A_Stopped_Actor_Leaves_The_View()
     {
-        var (system, ext) = Start("mb-stop");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var actor = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "short-lived");
         await Up(actor);
         Single(ext, actor);
@@ -87,8 +81,7 @@ public sealed class MailboxSnapshotTests
     public async Task An_Actor_Recreated_Under_The_Same_Name_Stays_In_The_View()
     {
         // The old mailbox's clean-up must take out itself, not its successor.
-        var (system, ext) = Start("mb-recreate");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var keeper = system.ActorOf(Props.Create<Keeper>(), "keeper");
         var first = await keeper.Ask<IActorRef>(Keeper.Make, Ct);
         await Up(first);
@@ -104,10 +97,8 @@ public sealed class MailboxSnapshotTests
     [Fact]
     public async Task The_Filters_Narrow_By_Path_And_Leave_Out_Empty_Mailboxes()
     {
-        // Declared first, so it is disposed after the system: a held actor may still wait on it.
         using var gate = new ManualResetEventSlim(false);
-        var (system, ext) = Start("mb-filter");
-        await using var _ = system.TerminatesOnDispose();
+        var (system, ext) = Start();
         var gated = new Gated(gate, expected: 2);
         var busy = system.ActorOf(Props.Create(() => new GatedActor(gated)).WithMailbox("akka.actor.bowire-tap"), "dock-busy");
         var idle = system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "dock-idle");
@@ -118,7 +109,7 @@ public sealed class MailboxSnapshotTests
         await Up(idle);
         await Up(master);
 
-        var docks = ext.SnapshotMailboxes("akka://mb-filter/user/dock", 0, false);
+        var docks = ext.SnapshotMailboxes($"akka://{system.Name}/user/dock", 0, false);
         Assert.Equal(2, docks.Count);
         Assert.Equal(busy.Path.ToString(), docks[0].Path);           // deepest first
         // The path from the root, as the tree and Tell name actors (#124).
@@ -127,25 +118,26 @@ public sealed class MailboxSnapshotTests
         var queued = ext.SnapshotMailboxes(null, 0, nonEmptyOnly: true);
         Assert.Equal(busy.Path.ToString(), Assert.Single(queued).Path);
         gate.Set();
+        // Both processed: the actor no longer waits on the gate when it is disposed.
+        await gated.All.Task.WaitAsync(Ct);
     }
 
     [Fact]
     public async Task The_Mailboxes_Method_Answers_In_The_Invoke_Pane()
     {
-        var (system, _) = Start("mb-invoke");
-        await using var __ = system.TerminatesOnDispose();
+        var (system, _) = Start();
         await Up(system.ActorOf(Props.Create<SinkActor>().WithMailbox("akka.actor.bowire-tap"), "one"));
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
 
         var result = await plugin.InvokeAsync("akka://embedded", BowireAkkaProtocol.TapServiceName,
-            BowireAkkaProtocol.MailboxesMethodName, ["""{ "path": "akka://mb-invoke/user/" }"""], false,
+            BowireAkkaProtocol.MailboxesMethodName, [$$"""{ "path": "akka://{{system.Name}}/user/" }"""], false,
             ct: TestContext.Current.CancellationToken);
 
         Assert.Equal("OK", result.Status);
         using var doc = JsonDocument.Parse(result.Response!);
         var entry = Assert.Single(doc.RootElement.EnumerateArray());
-        Assert.Equal("akka://mb-invoke/user/one", entry.GetProperty("Path").GetString());
+        Assert.Equal($"akka://{system.Name}/user/one", entry.GetProperty("Path").GetString());
         Assert.Equal(0, entry.GetProperty("Depth").GetInt32());
     }
 

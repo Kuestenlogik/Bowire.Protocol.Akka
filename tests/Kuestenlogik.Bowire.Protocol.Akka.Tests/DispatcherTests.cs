@@ -11,11 +11,11 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// #108 — the dispatchers actors run on, their threads and how many of their
 /// actors have messages waiting. Waits are the actors' own answers.
 /// </summary>
-public sealed class DispatcherTests
+public sealed class DispatcherTests() : AkkaTestKit("dispatchers", ConfigurationFactory.ParseString(Hocon))
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ActorSystem Start(string name) => ActorSystem.Create(name, ConfigurationFactory.ParseString("""
+    private const string Hocon = """
         akka.loglevel = WARNING
         harbor-dispatcher {
           type = Dispatcher
@@ -26,7 +26,7 @@ public sealed class DispatcherTests
         crane-dispatcher {
           type = PinnedDispatcher
         }
-        """));
+        """;
 
     private static BowireAkkaProtocol Plugin(ActorSystem system)
     {
@@ -52,8 +52,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task Each_Dispatcher_In_Use_Shows_Its_Executor_Threads_And_Actors()
     {
-        var system = Start("dispatchers-list");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock-1"));
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock-2"));
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("crane-dispatcher"), "crane"));
@@ -83,10 +82,8 @@ public sealed class DispatcherTests
     [Fact]
     public async Task An_Actor_Held_In_A_Message_Shows_Its_Waiting_Messages_On_Its_Dispatcher()
     {
-        // Declared first, so it is disposed after the system: a held actor may still wait on it.
         using var gate = new ManualResetEventSlim(false);
-        var system = Start("dispatchers-busy");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var held = system.ActorOf(Props.Create(() => new Held(gate, started)).WithDispatcher("harbor-dispatcher"), "held");
         // Up first: Tells to an actor not yet started are moved to its mailbox
@@ -100,13 +97,14 @@ public sealed class DispatcherTests
         Assert.Equal(1, harbor.GetProperty("actorsWithMessages").GetInt32());
         Assert.Equal(3, harbor.GetProperty("queuedMessages").GetInt64());
         gate.Set();
+        // Its answer comes after the held messages: the gate is no longer in use when it is disposed.
+        await Up(held);
     }
 
     [Fact]
     public async Task The_List_Goes_Page_By_Page_In_Id_Order()
     {
-        var system = Start("dispatchers-pages");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock"));
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("crane-dispatcher"), "crane"));
 
@@ -126,8 +124,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task The_Load_Stream_Samples_The_Thread_Pool_And_The_Dispatchers_Asked_For()
     {
-        var system = Start("dispatchers-load");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         await Up(system.ActorOf(Props.Create<Sink>().WithDispatcher("harbor-dispatcher"), "dock"));
         await using var samples = Plugin(system).InvokeStreamAsync("akka://embedded", DispatcherMethods.ServiceName,
             DispatcherMethods.LoadMethodName, ["""{ "intervalMs": 100, "ids": ["harbor-dispatcher"] }"""], false, ct: Ct).GetAsyncEnumerator(Ct);
@@ -140,6 +137,25 @@ public sealed class DispatcherTests
         Assert.True(pool.GetProperty("maxThreads").GetInt32() >= pool.GetProperty("threads").GetInt32());
         var only = Assert.Single(doc.RootElement.GetProperty("dispatchers").EnumerateArray());
         Assert.Equal("harbor-dispatcher", only.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task A_Dispatcher_Without_An_Id_Is_Listed_And_Found_By_The_Id_It_Was_Given()
+    {
+        // The TestKit's own test actor runs on a CallingThreadDispatcher its
+        // configurator builds directly: a dispatcher without an id (#160).
+        await Up(TestActor);
+        var type = typeof(global::Akka.TestKit.CallingThreadDispatcher).FullName!;
+        var unnamed = Assert.Single((await List(Sys)).GetProperty("dispatchers").EnumerateArray(),
+            d => d.GetProperty("type").GetString() == type);
+        var id = unnamed.GetProperty("id").GetString()!;
+        Assert.StartsWith(type + "@", id, StringComparison.Ordinal);
+
+        await using var samples = Plugin(Sys).InvokeStreamAsync("akka://embedded", DispatcherMethods.ServiceName,
+            DispatcherMethods.LoadMethodName, [JsonSerializer.Serialize(new { intervalMs = 100, ids = new[] { id } })], false, ct: Ct).GetAsyncEnumerator(Ct);
+        Assert.True(await samples.MoveNextAsync());
+        using var doc = JsonDocument.Parse(samples.Current);
+        Assert.Equal(id, Assert.Single(doc.RootElement.GetProperty("dispatchers").EnumerateArray()).GetProperty("id").GetString());
     }
 
     [Theory]
@@ -164,8 +180,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task The_Dispatcher_Methods_Are_Offered()
     {
-        var system = Start("dispatchers-discover");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var services = await Plugin(system).DiscoverAsync("akka://embedded", false, Ct);
         var methods = Assert.Single(services, s => s.Name == DispatcherMethods.ServiceName).Methods;
         Assert.False(Assert.Single(methods, m => m.Name == DispatcherMethods.ListMethodName).ServerStreaming);

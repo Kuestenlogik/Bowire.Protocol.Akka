@@ -13,7 +13,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Streams.Tests;
 /// #107 — the stages of an island and who waits on whom, read inside the
 /// island. Each stream is brought to a state it stays in before it is read.
 /// </summary>
-public sealed class StageTests
+public sealed class StageTests() : AkkaTestKit("stages", "akka.loglevel = WARNING")
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -57,8 +57,7 @@ public sealed class StageTests
     [Fact]
     public async Task A_Stage_Waiting_For_Elements_That_Do_Not_Come_Shows_As_Waiting_On_Input()
     {
-        var system = ActorSystem.Create("stages-input", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         using var materializer = system.Materializer(namePrefix: "harbor");
         var (never, done) = Source.Maybe<int>()
             .Select(x => x * 2).Named("double")
@@ -87,8 +86,7 @@ public sealed class StageTests
     [Fact]
     public async Task A_Stage_Whose_Downstream_Does_Not_Ask_Shows_As_Waiting_On_Demand()
     {
-        var system = ActorSystem.Create("stages-demand", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         using var materializer = system.Materializer(namePrefix: "harbor");
         // Nobody reads the channel: once it holds one element, the sink stops asking.
         var (kill, reader) = Source.Repeat(1)
@@ -115,13 +113,11 @@ public sealed class StageTests
     [Fact]
     public async Task An_Island_Held_Up_In_A_Stage_Says_It_Did_Not_Answer()
     {
-        // Declared first, so it is released after the system: the sink waits on it.
         using var gate = new ManualResetEventSlim(false);
-        var system = ActorSystem.Create("stages-held", """
+        var system = Another("stages-held", """
             akka.loglevel = WARNING
             bowire.akka.streams.answer-timeout = 200ms
             """);
-        await using var systemEnds = system.TerminatesOnDispose();
         using var materializer = system.Materializer(namePrefix: "harbor");
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = Source.Single(1).RunForeach(_ =>
@@ -129,20 +125,25 @@ public sealed class StageTests
             holding.TrySetResult();
             gate.Wait();
         }, materializer);
-        await holding.Task.WaitAsync(Ct);
+        try
+        {
+            await holding.Task.WaitAsync(Ct);
 
-        var answer = await Stages(system, await OnlyIsland(system), StreamsMethods.Unavailable);
-        Assert.Contains("did not answer", answer.GetProperty("reason").GetString(), StringComparison.Ordinal);
-
-        gate.Set();
+            var answer = await Stages(system, await OnlyIsland(system), StreamsMethods.Unavailable);
+            Assert.Contains("did not answer", answer.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            // Released before the gate is disposed and the system ends: the sink waits on it.
+            gate.Set();
+        }
         await done.WaitAsync(Ct);
     }
 
     [Fact]
     public async Task Without_An_Island_The_Call_Is_Refused_And_An_Unknown_One_Is_Not_Found()
     {
-        var system = ActorSystem.Create("stages-none", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var result = await IslandTests.Plugin(system).InvokeAsync("akka://embedded", StreamsMethods.ServiceName, StreamsMethods.StagesMethodName, ["{}"], false, ct: Ct);
         Assert.Equal(StreamsMethods.InvalidArgument, result.Status);
         await Stages(system, "/user/StreamSupervisor-0/nothing-0-0-here", "NotFound");

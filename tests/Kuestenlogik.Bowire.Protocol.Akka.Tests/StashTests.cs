@@ -10,7 +10,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// #138 — an actor with a stash under the tap mailbox: it starts, what it
 /// unstashes comes back first and in order, and nothing is tapped twice.
 /// </summary>
-public sealed class StashTests
+public sealed class StashTests() : AkkaTestKit("stash", ConfigurationFactory.ParseString(Named))
 {
     private const string Named = """
         akka.loglevel = WARNING
@@ -37,8 +37,7 @@ public sealed class StashTests
     [InlineData(Global, false)]
     public async Task An_Actor_With_A_Stash_Gets_Its_Stashed_Messages_First_And_In_Order(string config, bool named)
     {
-        var system = ActorSystem.Create(named ? "stash-named" : "stash-global", ConfigurationFactory.ParseString(config));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = named ? Sys : Another("stash-global", ConfigurationFactory.ParseString(config));
         var props = Props.Create(() => new Gatekeeper());
         var keeper = system.ActorOf(named ? props.WithMailbox("akka.actor.bowire-tap") : props, "gatekeeper");
 
@@ -56,8 +55,7 @@ public sealed class StashTests
     [Fact]
     public async Task An_Unstashed_Message_Is_Not_Tapped_Again()
     {
-        var system = ActorSystem.Create("stash-tap", ConfigurationFactory.ParseString(Named));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var keeper = system.ActorOf(Props.Create(() => new Gatekeeper()).WithMailbox("akka.actor.bowire-tap"), "gatekeeper");
         await keeper.Ask<ActorIdentity>(new Identify(null), Ct);
@@ -88,10 +86,8 @@ public sealed class StashTests
     [Fact]
     public async Task The_Mailbox_View_Shows_Unstashed_Messages_At_The_Head()
     {
-        // Declared first, so it is disposed after the system: the held actor waits on it.
         using var gate = new ManualResetEventSlim(false);
-        var system = ActorSystem.Create("stash-view", ConfigurationFactory.ParseString(Named));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var keeper = system.ActorOf(Props.Create(() => new HeldKeeper(gate, held)).WithMailbox("akka.actor.bowire-tap"), "held");
@@ -108,6 +104,8 @@ public sealed class StashTests
         Assert.Equal(3, view.Depth);
         Assert.Equal(["a", "b", "c"], view.Head.Select(q => q.Payload));
         gate.Set();
+        // Answered once "open" returned: the actor no longer waits on the gate when it is disposed.
+        await keeper.Ask<ActorIdentity>(new Identify(null), Ct);
     }
 
 #pragma warning disable CA1812 // instantiated by Akka via Props.Create

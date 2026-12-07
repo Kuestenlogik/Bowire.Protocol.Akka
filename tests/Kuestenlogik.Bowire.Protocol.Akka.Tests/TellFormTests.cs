@@ -13,11 +13,11 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// A form for Tell instead of hand-written JSON (#105): each allowed type is a
 /// method of the Tell service, its fields built from the type's JSON type info.
 /// </summary>
-public sealed class TellFormTests
+public sealed class TellFormTests() : AkkaTestKit("form")
 {
-    private static (ActorSystem System, BowireAkkaExtension Ext, BowireAkkaProtocol Plugin) Start(string name)
+    private (ActorSystem System, BowireAkkaExtension Ext, BowireAkkaProtocol Plugin) Start()
     {
-        var system = ActorSystem.Create(name);
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
@@ -34,16 +34,14 @@ public sealed class TellFormTests
     [Fact]
     public async Task Without_Tell_There_Is_No_Tell_Service()
     {
-        var (system, _, plugin) = Start("form-off");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, _, plugin) = Start();
         Assert.Null(await TellService(plugin));
     }
 
     [Fact]
     public async Task Each_Allowed_Type_Is_A_Form_With_The_Names_Its_Json_Carries()
     {
-        var (system, ext, plugin) = Start("form-fields");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.PortCall));
 
         var method = Assert.Single((await TellService(plugin))!.Methods);
@@ -61,8 +59,7 @@ public sealed class TellFormTests
     [Fact]
     public async Task Enums_Nested_Types_And_Lists_Become_Their_Form_Fields()
     {
-        var (system, ext, plugin) = Start("form-shapes");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], BerthJson.Default.AssignBerth));
 
         var fields = MessageField(Assert.Single((await TellService(plugin))!.Methods)).MessageType!.Fields.ToDictionary(f => f.Name);
@@ -84,8 +81,7 @@ public sealed class TellFormTests
     [Fact]
     public async Task A_Type_That_Contains_Itself_Stops_At_The_Recursion()
     {
-        var (system, ext, plugin) = Start("form-recursive");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], BerthJson.Default.Convoy));
 
         var convoy = MessageField(Assert.Single((await TellService(plugin))!.Methods)).MessageType!;
@@ -97,8 +93,7 @@ public sealed class TellFormTests
     [Fact]
     public async Task Sending_From_The_Form_Arrives_Typed()
     {
-        var (system, ext, plugin) = Start("form-send");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.PortCall));
         var arrived = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         system.ActorOf(Props.Create(() => new Collector(arrived)), "dock-1");
@@ -115,8 +110,7 @@ public sealed class TellFormTests
     public async Task A_Form_Cannot_Send_Another_Type_Than_Its_Own()
     {
         // The type is the method; a messageType in the body changes nothing.
-        var (system, ext, plugin) = Start("form-smuggle");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.PortCall));
         var arrived = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         system.ActorOf(Props.Create(() => new Collector(arrived)), "dock-1");
@@ -131,8 +125,7 @@ public sealed class TellFormTests
     [Fact]
     public async Task A_Form_For_A_Type_The_Host_Does_Not_Allow_Is_Refused()
     {
-        var (system, ext, plugin) = Start("form-unknown");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.PortCall));
 
         var result = await plugin.InvokeAsync("akka://embedded", BowireAkkaProtocol.TellServiceName, "Binary",
@@ -143,8 +136,7 @@ public sealed class TellFormTests
     [Fact]
     public async Task Two_Allowed_Types_Of_One_Name_Are_Told_Apart_By_Their_Full_Names()
     {
-        var (system, ext, plugin) = Start("form-names");
-        await using var _s = system.TerminatesOnDispose();
+        var (system, ext, plugin) = Start();
         ext.EnableTell(TellPolicy.For(["/user/dock-*"], HarborJson.Default.PortCall, OtherHarborJson.Default.PortCall));
 
         var names = (await TellService(plugin))!.Methods.Select(m => m.Name).Order(StringComparer.Ordinal);
@@ -155,8 +147,7 @@ public sealed class TellFormTests
     public async Task The_Types_The_Tap_Saw_Are_Listed_With_Whether_Tell_Allows_Them()
     {
         var hocon = """akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka" """;
-        var system = ActorSystem.Create("form-types", ConfigurationFactory.ParseString(hocon));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Another("form-types", ConfigurationFactory.ParseString(hocon));
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));

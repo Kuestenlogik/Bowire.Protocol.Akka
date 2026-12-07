@@ -20,13 +20,12 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// through Bowire's MCP adapter, the same calls the workbench makes, under
 /// the same Tell policy.
 /// </summary>
-public sealed class McpToolsTests : IAsyncLifetime
+public sealed class McpToolsTests() : AkkaTestKit("mcp-harbor", ConfigurationFactory.ParseString(TapHocon))
 {
     private const string TapHocon = """
         akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
         """;
 
-    private ActorSystem _system = null!;
     private BowireAkkaExtension _extension = null!;
     private WebApplication _app = null!;
     private HttpClientTransport _transport = null!;
@@ -35,12 +34,12 @@ public sealed class McpToolsTests : IAsyncLifetime
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _system = ActorSystem.Create("mcp-harbor", ConfigurationFactory.ParseString(TapHocon));
-        _extension = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)_system);
-        var dock = _system.ActorOf(Props.Create(() => new Dock(_docked)), "dock-1");
-        var master = _system.ActorOf(Props.Create(() => new Dock(new TaskCompletionSource<string>())), "harbor-master");
+        await base.InitializeAsync();
+        _extension = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)Sys);
+        var dock = Sys.ActorOf(Props.Create(() => new Dock(_docked)), "dock-1");
+        var master = Sys.ActorOf(Props.Create(() => new Dock(new TaskCompletionSource<string>())), "harbor-master");
         // Each answers Identify once its cell, and with it the tap mailbox, is up.
         await dock.Ask<ActorIdentity>(new Identify(1), Ct);
         await master.Ask<ActorIdentity>(new Identify(2), Ct);
@@ -49,7 +48,7 @@ public sealed class McpToolsTests : IAsyncLifetime
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
-        builder.Services.AddSingleton(_system);
+        builder.Services.AddSingleton(Sys);
         builder.Services.AddBowire();
         builder.Services.AddBowireMcpAdapter(o => o.UpstreamServerUrl = "akka://embedded");
         _app = builder.Build();
@@ -61,15 +60,21 @@ public sealed class McpToolsTests : IAsyncLifetime
         _client = await McpClient.CreateAsync(_transport, cancellationToken: Ct);
     }
 
-    public async ValueTask DisposeAsync()
+    public override async ValueTask DisposeAsync()
     {
-        await _client.DisposeAsync();
-        await _transport.DisposeAsync();
-        // Stop before disposing: Kestrel's Dispose stops the server by blocking a thread (#147).
-        await _app.StopAsync(CancellationToken.None);
-        await _app.DisposeAsync();
-        await _system.Terminate();
-        _system.Dispose();
+        try
+        {
+            await _client.DisposeAsync();
+            await _transport.DisposeAsync();
+            // Stop before disposing: Kestrel's Dispose stops the server by blocking a thread (#147).
+            await _app.StopAsync(CancellationToken.None);
+            await _app.DisposeAsync();
+        }
+        finally
+        {
+            // The web host first, then the system it serves.
+            await base.DisposeAsync();
+        }
     }
 
     private async Task<string> Call(string tool, object arguments)

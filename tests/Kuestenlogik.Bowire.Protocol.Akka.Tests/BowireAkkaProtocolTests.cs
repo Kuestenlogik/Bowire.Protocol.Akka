@@ -8,8 +8,15 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
-public sealed class BowireAkkaProtocolTests
+// The tap mailbox is defined for the stream test; discovery does not mind it.
+public sealed class BowireAkkaProtocolTests() : AkkaTestKit("protocol", ConfigurationFactory.ParseString(TapHocon))
 {
+    private const string TapHocon = """
+        akka.actor.bowire-tap = {
+          mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
+        }
+        """;
+
     [Fact]
     public void Identity_MatchesBowireConventions()
     {
@@ -33,10 +40,8 @@ public sealed class BowireAkkaProtocolTests
     [Fact]
     public async Task Discover_WithActorSystem_ReturnsTapService()
     {
-        var system = ActorSystem.Create("discovery-test");
-        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
-        plugin.Initialize(BuildSp(system));
+        plugin.Initialize(BuildSp(Sys));
 
         var services = await plugin.DiscoverAsync(
             "akka://embedded", false, TestContext.Current.CancellationToken);
@@ -51,15 +56,8 @@ public sealed class BowireAkkaProtocolTests
     [Fact]
     public async Task InvokeStream_YieldsTappedMessageAsJson()
     {
-        const string hocon = """
-            akka.actor.bowire-tap = {
-              mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
-            }
-            """;
-        var system = ActorSystem.Create("invoke-stream-test", ConfigurationFactory.ParseString(hocon));
-        await using var systemEnds = system.TerminatesOnDispose();
         var plugin = new BowireAkkaProtocol();
-        plugin.Initialize(BuildSp(system));
+        plugin.Initialize(BuildSp(Sys));
 
         // The first MoveNext subscribes before it waits: a message told after
         // it is seen, which is the handshake.
@@ -69,7 +67,7 @@ public sealed class BowireAkkaProtocolTests
             BowireAkkaProtocol.MonitorMethodName,
             [], false, null, TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         var first = stream.MoveNextAsync().AsTask();
-        system.ActorOf(PingActor.Build().WithMailbox("akka.actor.bowire-tap"), "ping").Tell("hello");
+        Sys.ActorOf(PingActor.Build().WithMailbox("akka.actor.bowire-tap"), "ping").Tell("hello");
 
         Assert.True(await first);
         using var doc = JsonDocument.Parse(stream.Current);

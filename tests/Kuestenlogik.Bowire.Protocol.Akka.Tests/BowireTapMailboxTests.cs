@@ -6,7 +6,7 @@ using Akka.Configuration;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 
-public sealed class BowireTapMailboxTests
+public sealed class BowireTapMailboxTests() : AkkaTestKit("tap", ConfigurationFactory.ParseString(TapHocon))
 {
     private const string TapHocon = """
         akka.actor.bowire-tap = {
@@ -17,8 +17,7 @@ public sealed class BowireTapMailboxTests
     [Fact]
     public async Task Subscriber_ReceivesMessageWhenActorEnqueues()
     {
-        var system = ActorSystem.Create("test-tap", ConfigurationFactory.ParseString(TapHocon));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
 
         // Subscribe BEFORE creating the actor — otherwise HasSubscribers
@@ -32,7 +31,7 @@ public sealed class BowireTapMailboxTests
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var got = await reader.ReadAsync(cts.Token);
 
-            Assert.Equal("akka://test-tap/user/echo", got.Recipient);
+            Assert.Equal($"akka://{system.Name}/user/echo", got.Recipient);
             Assert.Equal("System.String", got.MessageType);
             Assert.Equal("hello-akka", got.Payload);
         }
@@ -43,12 +42,11 @@ public sealed class BowireTapMailboxTests
     }
 
     [Fact]
-    public async Task NoSubscribers_TapMailboxIsTransparent()
+    public void NoSubscribers_TapMailboxIsTransparent()
     {
         // No subscriber attached — actor still receives messages, mailbox
         // tap is a complete no-op for cost / correctness.
-        var system = ActorSystem.Create("test-tap-noobs", ConfigurationFactory.ParseString(TapHocon));
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var ext = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
 
         Assert.False(ext.HasSubscribers);

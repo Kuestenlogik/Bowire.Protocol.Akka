@@ -15,7 +15,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Streams.Tests;
 /// waited on input and on demand, and how their streams ended. Waits are the
 /// streams' own signals and the service's own frames.
 /// </summary>
-public sealed class MeterTests
+public sealed class MeterTests() : AkkaTestKit("meter", "akka.loglevel = WARNING")
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,8 +32,7 @@ public sealed class MeterTests
     [Fact]
     public async Task A_Meter_Passes_Every_Element_On_And_Counts_It()
     {
-        var system = ActorSystem.Create("meter-count", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         using var materializer = system.Materializer();
         var tenth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var (open, done) = Source.From(Enumerable.Range(1, 10))
@@ -59,8 +58,7 @@ public sealed class MeterTests
     [Fact]
     public async Task The_Meters_Come_In_Pages_In_The_Order_They_Started_And_Narrow_By_Name()
     {
-        var system = ActorSystem.Create("meter-pages", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         using var materializer = system.Materializer();
         var kills = new List<UniqueKillSwitch>();
         // A meter is there once it says it runs, which its stream does after
@@ -98,8 +96,7 @@ public sealed class MeterTests
     [Fact]
     public async Task A_Meter_Whose_Downstream_Does_Not_Ask_Spends_Its_Time_Waiting_On_Demand()
     {
-        var system = ActorSystem.Create("meter-demand", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         using var materializer = system.Materializer();
         // Nobody reads the channel: once it holds one element, the sink stops asking.
         var (kill, reader) = Source.Repeat(1)
@@ -125,8 +122,7 @@ public sealed class MeterTests
     [Fact]
     public async Task A_Meter_Whose_Upstream_Has_Nothing_Spends_Its_Time_Waiting_On_Input()
     {
-        var system = ActorSystem.Create("meter-input", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         using var materializer = system.Materializer();
         await using var events = Follow(system, StreamsMethods.EventsMethodName, "{}");
         var running = events.MoveNextAsync().AsTask();
@@ -152,8 +148,8 @@ public sealed class MeterTests
     [Fact]
     public async Task A_Meter_Reports_Its_Stream_Starting_Completing_Failing_And_Being_Cancelled()
     {
-        var system = ActorSystem.Create("meter-events", "akka.loglevel = OFF");
-        await using var systemEnds = system.TerminatesOnDispose();
+        // The failing stream logs its error: nothing to show here.
+        var system = Another("meter-events", "akka.loglevel = OFF");
         using var materializer = system.Materializer();
         await using var events = Follow(system, StreamsMethods.EventsMethodName, "{}");
         // Subscribed once the first read is under way: it runs up to the wait for an event.
@@ -181,9 +177,7 @@ public sealed class MeterTests
     [Fact]
     public async Task The_Meter_Methods_Are_Offered()
     {
-        var system = ActorSystem.Create("meter-discover", "akka.loglevel = WARNING");
-        await using var systemEnds = system.TerminatesOnDispose();
-        var service = Assert.Single(await IslandTests.Plugin(system).DiscoverAsync("akka://embedded", false, Ct), s => s.Name == StreamsMethods.ServiceName);
+        var service = Assert.Single(await IslandTests.Plugin(Sys).DiscoverAsync("akka://embedded", false, Ct), s => s.Name == StreamsMethods.ServiceName);
         Assert.Equal(["Islands", "Stages", "Meters", "Rates", "Events"], service.Methods.Select(m => m.Name));
         Assert.Equal([false, false, false, true, true], service.Methods.Select(m => m.ServerStreaming));
     }

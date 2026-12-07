@@ -17,39 +17,32 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Persistence.Tests;
 /// the in-memory journal and a SQL journal on SQLite. Waits are the actors'
 /// own answers and the streams' own frames.
 /// </summary>
-public abstract class JournalTests : IAsyncLifetime
+public abstract class JournalTests : AkkaTestKit
 {
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private readonly List<ActorSystem> _systems = [];
+    private readonly string _kind;
+    private readonly Config _plugins;
 
-    /// <summary>The journal, read journal and snapshot store for a system named <paramref name="name"/>.</summary>
-    protected abstract string Journal(string name);
-
-    /// <summary>The journal plugins' own configuration, as their host would add it.</summary>
-    protected abstract Config Plugins { get; }
-
-    private ActorSystem Start(string name, bool readJournal = true)
+    /// <param name="kind">The journal's kind, in the systems' names.</param>
+    /// <param name="journal">The journal, read journal and snapshot store of <c>Sys</c>.</param>
+    /// <param name="plugins">The journal plugins' own configuration, as their host would add it.</param>
+    protected JournalTests(string kind, string journal, Config plugins) : base("pj-" + kind, Hocon(journal, plugins, readJournal: true))
     {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString($$"""
+        _kind = kind;
+        _plugins = plugins;
+    }
+
+    /// <summary>The journal, read journal and snapshot store for one more system, with a store of its own.</summary>
+    protected abstract string Journal();
+
+    private static Config Hocon(string journal, Config plugins, bool readJournal) =>
+        ConfigurationFactory.ParseString($$"""
             akka.loglevel = WARNING
             akka.actor.bowire-tap.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
-            {{Journal(name)}}
+            {{journal}}
             {{(readJournal ? "" : "bowire.akka.persistence.read-journal = \"\"")}}
-            """).WithFallback(Plugins));
-        _systems.Add(system);
-        return system;
-    }
-
-    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
-
-    public virtual async ValueTask DisposeAsync()
-    {
-        // Awaited, not disposed: ActorSystem.Dispose blocks a thread until the
-        // shutdown it waits for has run on the thread pool (#147).
-        foreach (var system in _systems) await system.TerminatesOnDispose().DisposeAsync();
-        GC.SuppressFinalize(this);
-    }
+            """).WithFallback(plugins);
 
     private static BowireAkkaProtocol Plugin(ActorSystem system)
     {
@@ -85,7 +78,7 @@ public abstract class JournalTests : IAsyncLifetime
         return system.ActorOf(tapped ? props.WithMailbox("akka.actor.bowire-tap") : props, name ?? id);
     }
 
-    private static async Task Log(IActorRef ship, params string[] entries)
+    private static async Task WriteLog(IActorRef ship, params string[] entries)
     {
         foreach (var entry in entries) await ship.Ask<long>(new LogEntry(entry, []), Ct);
     }
@@ -99,7 +92,7 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task Without_A_Read_Journal_The_Answer_Says_What_To_Set()
     {
-        var system = Start("pj-off-" + Kind, readJournal: false);
+        var system = Another("pj-off-" + _kind, Hocon(Journal(), _plugins, readJournal: false));
         var answer = await Call(system, PersistenceMethods.PersistenceIdsMethodName, "{}", BowireStreamErrorKinds.NotConfigured);
         Assert.Contains("bowire.akka.persistence.read-journal", answer.GetProperty("reason").GetString(), StringComparison.Ordinal);
     }
@@ -107,8 +100,8 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task The_Persistence_Ids_Come_In_Ordinal_Pages_And_A_New_One_Never_Shifts_Them()
     {
-        var system = Start("pj-ids-" + Kind);
-        foreach (var id in new[] { "ship-c", "ship-a", "ship-d", "ship-b" }) await Log(Ship(system, id), "moored");
+        var system = Sys;
+        foreach (var id in new[] { "ship-c", "ship-a", "ship-d", "ship-b" }) await WriteLog(Ship(system, id), "moored");
 
         var seen = new List<string>();
         string? token = null;
@@ -119,7 +112,7 @@ public abstract class JournalTests : IAsyncLifetime
             seen.AddRange(page.GetProperty("persistenceIds").EnumerateArray().Select(i => i.GetString()!));
             token = Token(page);
             // Written between two pages, before the token: not seen, and nothing seen twice.
-            if (token is not null && !seen.Contains("ship-0")) await Log(Ship(system, "ship-0"), "moored");
+            if (token is not null && !seen.Contains("ship-0")) await WriteLog(Ship(system, "ship-0"), "moored");
         }
         while (token is not null);
 
@@ -129,11 +122,11 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task The_Events_Of_An_Id_Come_In_Pages_With_Type_Json_Time_And_Tags()
     {
-        var system = Start("pj-events-" + Kind);
+        var system = Sys;
         var ship = Ship(system, "nordstern");
         var before = DateTime.UtcNow.AddSeconds(-1);
         await ship.Ask<long>(new LogEntry("left port", ["voyage"]), Ct);
-        await Log(ship, "course 270", "course 280", "arrived");
+        await WriteLog(ship, "course 270", "course 280", "arrived");
 
         var first = await Call(system, PersistenceMethods.EventsMethodName, """{ "persistenceId": "nordstern", "pageSize": 3 }""");
         Assert.Equal([1L, 2L, 3L], Sequence(first));
@@ -152,7 +145,7 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task An_Events_Call_Without_An_Id_Is_Refused()
     {
-        var system = Start("pj-noid-" + Kind);
+        var system = Sys;
         var answer = await Call(system, PersistenceMethods.EventsMethodName, "{}", PersistenceMethods.InvalidArgument);
         Assert.Contains("persistenceId", answer.GetProperty("reason").GetString(), StringComparison.Ordinal);
     }
@@ -160,16 +153,16 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task Following_An_Id_Resumes_After_The_Page_Token_And_Goes_On_Live()
     {
-        var system = Start("pj-follow-" + Kind);
+        var system = Sys;
         var ship = Ship(system, "albatros");
-        await Log(ship, "one", "two", "three");
+        await WriteLog(ship, "one", "two", "three");
         var page = await Call(system, PersistenceMethods.EventsMethodName, """{ "persistenceId": "albatros", "pageSize": 2 }""");
 
         await using var stream = Follow(system, PersistenceMethods.FollowEventsMethodName,
             $$"""{ "persistenceId": "albatros", "pageToken": "{{Token(page)}}" }""");
         Assert.Equal(3, (await Next(stream)).GetProperty("sequenceNr").GetInt64());
 
-        await Log(ship, "four");
+        await WriteLog(ship, "four");
         var live = await Next(stream);
         Assert.Equal(4, live.GetProperty("sequenceNr").GetInt64());
         Assert.Equal("four", live.GetProperty("event").GetProperty("Entry").GetString());
@@ -178,7 +171,7 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task The_Events_Of_A_Tag_Come_In_Pages_And_Following_Resumes_After_The_Token()
     {
-        var system = Start("pj-tag-" + Kind);
+        var system = Sys;
         var a = Ship(system, "kogge-a");
         var b = Ship(system, "kogge-b");
         await a.Ask<long>(new LogEntry("a1", ["cargo"]), Ct);
@@ -201,7 +194,7 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task The_Latest_Snapshot_Shows_Its_Sequence_Number_And_State()
     {
-        var system = Start("pj-snap-" + Kind);
+        var system = Sys;
         var ship = Ship(system, "seeadler");
         // #145 — the ship has recovered, so the journal and the snapshot store
         // have set up their tables: the first read no longer races their setup.
@@ -209,9 +202,9 @@ public abstract class JournalTests : IAsyncLifetime
         var none = await Call(system, PersistenceMethods.SnapshotMethodName, """{ "persistenceId": "seeadler" }""");
         Assert.False(none.GetProperty("found").GetBoolean());
 
-        await Log(ship, "one", "two");
+        await WriteLog(ship, "one", "two");
         await ship.Ask<long>(TakeSnapshot.Instance, Ct);
-        await Log(ship, "three");
+        await WriteLog(ship, "three");
 
         var snapshot = await Call(system, PersistenceMethods.SnapshotMethodName, """{ "persistenceId": "seeadler" }""");
         Assert.True(snapshot.GetProperty("found").GetBoolean());
@@ -223,11 +216,11 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task A_Recovery_Shows_Its_Start_And_Its_End_With_The_Events_Replayed()
     {
-        var system = Start("pj-recovery-" + Kind);
+        var system = Sys;
         var ship = Ship(system, "gorch", tapped: true);
-        await Log(ship, "one", "two");
+        await WriteLog(ship, "one", "two");
         await ship.Ask<long>(TakeSnapshot.Instance, Ct);
-        await Log(ship, "three");
+        await WriteLog(ship, "three");
         await ship.GracefulStop(TimeSpan.FromSeconds(10));
 
         // Cancelled on the way out, so a failure here is reported as itself
@@ -265,7 +258,7 @@ public abstract class JournalTests : IAsyncLifetime
     [Fact]
     public async Task The_Persistence_Methods_Are_Offered()
     {
-        var system = Start("pj-discover-" + Kind);
+        var system = Sys;
         var services = await Plugin(system).DiscoverAsync("akka://embedded", false, Ct);
         var methods = Assert.Single(services, s => s.Name == PersistenceMethods.ServiceName).Methods;
         Assert.Equal(
@@ -273,8 +266,6 @@ public abstract class JournalTests : IAsyncLifetime
             methods.Select(m => m.Name));
         Assert.Equal([false, false, true, false, true, false, true], methods.Select(m => m.ServerStreaming));
     }
-
-    protected abstract string Kind { get; }
 
     internal sealed record LogEntry(string Entry, IReadOnlyList<string> Tags);
 
@@ -328,35 +319,39 @@ public abstract class JournalTests : IAsyncLifetime
 }
 
 /// <summary>Against Akka's in-memory journal and snapshot store.</summary>
-public sealed class InMemoryJournalTests : JournalTests
+public sealed class InMemoryJournalTests() : JournalTests("inmem", InMemory, global::Akka.Persistence.Query.InMemory.InMemoryReadJournal.DefaultConfiguration())
 {
-    protected override string Kind => "inmem";
-
-    protected override Config Plugins => global::Akka.Persistence.Query.InMemory.InMemoryReadJournal.DefaultConfiguration();
-
-    protected override string Journal(string name) => """
+    // Held by the actor system: every system has a store of its own.
+    private const string InMemory = """
         akka.persistence.journal.plugin = "akka.persistence.journal.inmem"
         akka.persistence.snapshot-store.plugin = "akka.persistence.snapshot-store.inmem"
         bowire.akka.persistence.read-journal = "akka.persistence.query.journal.inmem"
         """;
+
+    protected override string Journal() => InMemory;
 }
 
 /// <summary>Against Akka.Persistence.Sql on an in-memory SQLite database, one per actor system.</summary>
 public sealed class SqliteJournalTests : JournalTests
 {
     // An in-memory SQLite database lives as long as one connection to it is open.
-    private readonly List<SqliteConnection> _keepAlive = [];
+    private readonly List<SqliteConnection> _keepAlive;
 
-    protected override string Kind => "sqlite";
+    public SqliteJournalTests() : this([]) { }
 
-    protected override Config Plugins => global::Akka.Persistence.Sql.SqlPersistence.DefaultConfiguration;
+    private SqliteJournalTests(List<SqliteConnection> keepAlive)
+        : base("sqlite", Database(keepAlive), global::Akka.Persistence.Sql.SqlPersistence.DefaultConfiguration) =>
+        _keepAlive = keepAlive;
 
-    protected override string Journal(string name)
+    protected override string Journal() => Database(_keepAlive);
+
+    // A database no other system, test or class shares.
+    private static string Database(List<SqliteConnection> keepAlive)
     {
-        var connection = $"Data Source=file:{name}?mode=memory&cache=shared";
+        var connection = $"Data Source=file:pj-{Guid.NewGuid():N}?mode=memory&cache=shared";
         var keep = new SqliteConnection(connection);
         keep.Open();
-        _keepAlive.Add(keep);
+        keepAlive.Add(keep);
         return $$"""
             akka.persistence.journal.plugin = "akka.persistence.journal.sql"
             akka.persistence.journal.sql {
@@ -381,7 +376,14 @@ public sealed class SqliteJournalTests : JournalTests
 
     public override async ValueTask DisposeAsync()
     {
-        await base.DisposeAsync();
-        foreach (var keep in _keepAlive) await keep.DisposeAsync();
+        try
+        {
+            // The systems first: their journals write to the databases until they end.
+            await base.DisposeAsync();
+        }
+        finally
+        {
+            foreach (var keep in _keepAlive) await keep.DisposeAsync();
+        }
     }
 }

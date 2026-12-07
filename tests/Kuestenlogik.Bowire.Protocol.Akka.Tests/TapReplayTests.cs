@@ -15,7 +15,7 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// own <see cref="FlowReplay"/>, as a flow's Replay step runs it: each
 /// message is told again to its recipient, through the host's Tell policy.
 /// </summary>
-public sealed class TapReplayTests
+public sealed class TapReplayTests() : AkkaTestKit("replay", ConfigurationFactory.ParseString(TapHocon))
 {
     private const string TapHocon = """
         akka.actor.default-mailbox.mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka"
@@ -23,21 +23,21 @@ public sealed class TapReplayTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (ActorSystem System, BowireAkkaProtocol Protocol) Start(string name, params string[] tellPaths)
+    // The protocol over a system that lets messages reach the given paths.
+    private static BowireAkkaProtocol Start(ActorSystem system, params string[] tellPaths)
     {
-        var system = ActorSystem.Create(name, ConfigurationFactory.ParseString(TapHocon));
         BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).EnableTell(TellPolicy.FromTypeInfos(tellPaths,
             [TellPolicy.ReflectionTypeInfo(typeof(string)), TellPolicy.ReflectionTypeInfo(typeof(Berth))]));
         var protocol = new BowireAkkaProtocol();
         protocol.Initialize(new SingleService(system));
-        return (system, protocol);
+        return protocol;
     }
 
-    /// <summary>Record what the dock actors receive: the tap with structured payloads, as a recording's stream step.</summary>
-    private static async Task<BowireRecording> RecordAsync()
+    /// <summary>Record what the dock actors of a system next to <c>Sys</c> receive: the tap with structured payloads, as a recording's stream step.</summary>
+    private async Task<BowireRecording> RecordAsync()
     {
-        var (system, protocol) = Start("replay-source", "/user/dock-*");
-        await using var owned = system.TerminatesOnDispose();
+        var system = Another("replay-source", ConfigurationFactory.ParseString(TapHocon));
+        var protocol = Start(system, "/user/dock-*");
         var arrivals = new ConcurrentQueue<object>();
         var dock1 = system.ActorOf(Props.Create(() => new Collector(arrivals)), "dock-1");
         var dock2 = system.ActorOf(Props.Create(() => new Collector(arrivals)), "dock-2");
@@ -90,8 +90,8 @@ public sealed class TapReplayTests
     public async Task A_Recorded_Tap_Plays_Back_As_The_Same_Messages_To_The_Same_Actors_In_Order()
     {
         var recording = await RecordAsync();
-        var (system, protocol) = Start("replay-target", "/user/dock-*");
-        await using var owned = system.TerminatesOnDispose();
+        var system = Sys;
+        var protocol = Start(system, "/user/dock-*");
         var arrivals = new ConcurrentQueue<object>();
         var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         system.ActorOf(Props.Create(() => new Collector(arrivals, 3, all)), "dock-1");
@@ -118,8 +118,8 @@ public sealed class TapReplayTests
     {
         var recording = await RecordAsync();
         // This system lets messages reach dock-1 only.
-        var (system, protocol) = Start("replay-refused", "/user/dock-1");
-        await using var owned = system.TerminatesOnDispose();
+        var system = Sys;
+        var protocol = Start(system, "/user/dock-1");
         var arrivals = new ConcurrentQueue<object>();
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         system.ActorOf(Props.Create(() => new Collector(arrivals, 1, first)), "dock-1");

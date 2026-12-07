@@ -10,7 +10,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Akka" />
-    <PackageReference Include="Akka.TestKit" />
+    <PackageReference Include="Akka.TestKit.Xunit" />
     <PackageReference Include="Akka.Management" />
     <PackageReference Include="Kuestenlogik.Bowire" />
     <PackageReference Include="Kuestenlogik.Bowire.ManualEntry" />
@@ -20,5 +20,8 @@
     <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka.Remote\Kuestenlogik.Bowire.Protocol.Akka.Remote.csproj" />
     <!-- #117: a host with the cluster views, reached over the relay. -->
     <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka.Cluster\Kuestenlogik.Bowire.Protocol.Akka.Cluster.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\AkkaTestKit.cs" Link="Shared\AkkaTestKit.cs" />
   </ItemGroup>
 </Project>

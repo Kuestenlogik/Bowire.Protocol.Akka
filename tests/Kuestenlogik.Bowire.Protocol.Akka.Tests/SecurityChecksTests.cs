@@ -12,11 +12,8 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// Tell policy expose. Transports are read from HOCON here, so no test binds
 /// a port beyond loopback; the live remote cases are in the Remote tests.
 /// </summary>
-public sealed class SecurityChecksTests
+public sealed class SecurityChecksTests() : AkkaTestKit("sec")
 {
-    private const string Remote = "Akka.Remote.RemoteActorRefProvider, Akka.Remote";
-    private const string Cluster = "Akka.Cluster.ClusterActorRefProvider, Akka.Cluster";
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static BowireSecurityCheckContext Scan(string target) => new(target);
@@ -24,12 +21,11 @@ public sealed class SecurityChecksTests
     private static BowireSecurityCheckResult Check(IReadOnlyList<BowireSecurityCheckResult> results, string id) =>
         Assert.Single(results, r => r.Id == id);
 
-    private static (ActorSystem System, BowireAkkaProtocol Protocol) Start(string name)
+    private BowireAkkaProtocol Start()
     {
-        var system = ActorSystem.Create(name);
         var protocol = new BowireAkkaProtocol();
-        protocol.Initialize(new SingleService(system));
-        return (system, protocol);
+        protocol.Initialize(new SingleService(Sys));
+        return protocol;
     }
 
     // ---- when the plugin answers ----
@@ -46,8 +42,7 @@ public sealed class SecurityChecksTests
     [InlineData("grpc://localhost:5001")]
     public async Task A_Target_Of_Another_Protocol_Gets_No_Akka_Results(string target)
     {
-        var (system, protocol) = Start("sec-other-target");
-        await using var owned = system.TerminatesOnDispose();
+        var protocol = Start();
         Assert.Empty(await protocol.RunSecurityChecksAsync(Scan(target), Ct));
     }
 
@@ -57,8 +52,7 @@ public sealed class SecurityChecksTests
     [InlineData("")]
     public async Task A_Local_System_Without_Tell_Passes_All_Four_Checks(string target)
     {
-        var (system, protocol) = Start("sec-local");
-        await using var owned = system.TerminatesOnDispose();
+        var protocol = Start();
         var results = await protocol.RunSecurityChecksAsync(Scan(target), Ct);
 
         Assert.Equal(["REMOTING-NO-TLS", "RECEPTIONIST-OPEN", "REMOTE-TAP-UNTRUSTED", "TELL-POLICY-WIDE"], results.Select(r => r.Id));
@@ -77,9 +71,8 @@ public sealed class SecurityChecksTests
     [InlineData("/*", true, "high")]
     public async Task A_Path_Pattern_That_Reaches_Every_Actor_Is_Reported(string pattern, bool wide, string? severity)
     {
-        var (system, protocol) = Start("sec-tell-path");
-        await using var owned = system.TerminatesOnDispose();
-        BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system)
+        var protocol = Start();
+        BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)Sys)
             .EnableTell(TellPolicy.FromTypeInfos([pattern], [TellPolicy.ReflectionTypeInfo(typeof(string))]));
 
         var tell = Check(await protocol.RunSecurityChecksAsync(Scan("akka://embedded"), Ct), "TELL-POLICY-WIDE");
@@ -100,9 +93,8 @@ public sealed class SecurityChecksTests
     [InlineData(typeof(Stream))]
     public async Task A_Message_Type_Any_Message_Fits_Is_Reported(Type type)
     {
-        var (system, protocol) = Start("sec-tell-type");
-        await using var owned = system.TerminatesOnDispose();
-        BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system)
+        var protocol = Start();
+        BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)Sys)
             .EnableTell(TellPolicy.FromTypeInfos(["/user/crane"], [TellPolicy.ReflectionTypeInfo(type)]));
 
         var tell = Check(await protocol.RunSecurityChecksAsync(Scan("akka://embedded"), Ct), "TELL-POLICY-WIDE");
@@ -112,7 +104,22 @@ public sealed class SecurityChecksTests
         Assert.Contains("object, abstract or an interface", tell.Detail, StringComparison.Ordinal);
     }
 
-    // ---- the transport, read from configuration ----
+    private sealed class SingleService(ActorSystem system) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => serviceType == typeof(ActorSystem) ? system : null;
+    }
+}
+
+/// <summary>
+/// #110 — the transport checks, read from configuration alone: no actor system.
+/// </summary>
+public sealed class SecurityChecksTransportTests
+{
+    private const string Remote = "Akka.Remote.RemoteActorRefProvider, Akka.Remote";
+    private const string Cluster = "Akka.Cluster.ClusterActorRefProvider, Akka.Cluster";
+
+    private static BowireSecurityCheckResult Check(IReadOnlyList<BowireSecurityCheckResult> results, string id) =>
+        Assert.Single(results, r => r.Id == id);
 
     [Theory]
     [InlineData("Akka.Actor.LocalActorRefProvider", "", false, false, true)]
@@ -186,10 +193,5 @@ public sealed class SecurityChecksTests
 
         Assert.All(results, r => Assert.Equal(BowireSecurityCheckStatus.Safe, r.Status));
         Assert.Contains("over TLS only", Check(results, "REMOTE-TAP-UNTRUSTED").Detail, StringComparison.Ordinal);
-    }
-
-    private sealed class SingleService(ActorSystem system) : IServiceProvider
-    {
-        public object? GetService(Type serviceType) => serviceType == typeof(ActorSystem) ? system : null;
     }
 }

@@ -13,17 +13,16 @@ namespace Kuestenlogik.Bowire.Protocol.Akka.Tests;
 /// type, whether samples serialize and read back, and their sizes against the
 /// maximum frame size. Waits are the stream's own reports.
 /// </summary>
-public sealed class SerializationTests
+public sealed class SerializationTests() : AkkaTestKit("ser", ConfigurationFactory.ParseString(Hocon))
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ActorSystem Start(string name, string extra = "") => ActorSystem.Create(name, ConfigurationFactory.ParseString($$"""
+    private const string Hocon = """
         akka.loglevel = WARNING
         akka.actor.bowire-tap { mailbox-type = "Kuestenlogik.Bowire.Protocol.Akka.BowireTapMailbox, Kuestenlogik.Bowire.Protocol.Akka" }
         akka.actor.serializers.harbor = "Kuestenlogik.Bowire.Protocol.Akka.Tests.HarborSerializer, Kuestenlogik.Bowire.Protocol.Akka.Tests"
         akka.actor.serialization-bindings { "Kuestenlogik.Bowire.Protocol.Akka.Tests.BoundCall, Kuestenlogik.Bowire.Protocol.Akka.Tests" = harbor }
-        {{extra}}
-        """));
+        """;
 
     private static IActorRef Dock(ActorSystem system) =>
         system.ActorOf(Props.Create<Sink>().WithMailbox("akka.actor.bowire-tap"), "dock");
@@ -55,8 +54,7 @@ public sealed class SerializationTests
     [Fact]
     public async Task A_Type_The_Host_Bound_Is_Bound_On_Purpose_And_One_It_Did_Not_Falls_Back()
     {
-        var system = Start("ser-bound");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100 }""");
         var first = reports.MoveNextAsync().AsTask();
@@ -82,8 +80,7 @@ public sealed class SerializationTests
     [Fact]
     public async Task A_Type_That_Will_Not_Serialize_Is_Reported_With_The_Error()
     {
-        var system = Start("ser-fails");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100 }""");
         Assert.True(await reports.MoveNextAsync());
@@ -99,8 +96,8 @@ public sealed class SerializationTests
     [Fact]
     public async Task Sizes_Are_Held_Against_The_Maximum_Frame_Size()
     {
-        var system = Start("ser-frame", "akka.remote.dot-netty.tcp.maximum-frame-size = 1000b");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Another("ser-frame", ConfigurationFactory.ParseString("akka.remote.dot-netty.tcp.maximum-frame-size = 1000b")
+            .WithFallback(ConfigurationFactory.ParseString(Hocon)));
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100, "nearPercent": 50 }""");
         Assert.True(await reports.MoveNextAsync());
@@ -123,8 +120,7 @@ public sealed class SerializationTests
     [Fact]
     public async Task Only_The_First_And_Then_Every_Nth_Message_Is_Sampled()
     {
-        var system = Start("ser-every");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var dock = Dock(system);
         await using var reports = Reports(system, """{ "intervalMs": 100, "first": 2, "every": 5 }""");
         Assert.True(await reports.MoveNextAsync());
@@ -143,8 +139,7 @@ public sealed class SerializationTests
     [Fact]
     public async Task Nothing_Is_Sampled_Once_The_Stream_Is_Closed()
     {
-        var system = Start("ser-closed");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var extension = BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system);
         await using (var reports = Reports(system, """{ "intervalMs": 100 }"""))
         {
@@ -168,8 +163,7 @@ public sealed class SerializationTests
     [Fact]
     public async Task The_Report_Is_Offered_As_A_Stream()
     {
-        var system = Start("ser-discover");
-        await using var systemEnds = system.TerminatesOnDispose();
+        var system = Sys;
         var plugin = new BowireAkkaProtocol();
         plugin.Initialize(new SingleService(system));
         var services = await plugin.DiscoverAsync("akka://embedded", false, Ct);
