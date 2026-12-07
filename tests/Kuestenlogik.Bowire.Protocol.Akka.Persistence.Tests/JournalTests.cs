@@ -204,6 +204,9 @@ public abstract class JournalTests : IDisposable
     {
         var system = Start("pj-snap-" + Kind);
         var ship = Ship(system, "seeadler");
+        // #145 — the ship has recovered, so the journal and the snapshot store
+        // have set up their tables: the first read no longer races their setup.
+        await ship.Ask<long>(HowFar.Instance, Ct);
         var none = await Call(system, PersistenceMethods.SnapshotMethodName, """{ "persistenceId": "seeadler" }""");
         Assert.False(none.GetProperty("found").GetBoolean());
 
