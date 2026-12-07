@@ -108,6 +108,10 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
     private async Task<List<BowireServiceInfo>> DiscoverRelayAsync(Contact contact, CancellationToken ct)
     {
         var connection = Connect(contact);
+        // #148 — the ping's time starts once the host is reached: a fresh
+        // client system and its first association can take longer than the
+        // ping under load, and nothing about that says the relay is missing.
+        await connection.ReachAsync(contact, ct).ConfigureAwait(false);
         try
         {
             await connection.Client.Ask<RemoteTapPong>(
@@ -444,6 +448,44 @@ public sealed class BowireAkkaRemoteProtocol : IBowireProtocol, IBowireManualEnt
                 .WithInitialContacts(ImmutableHashSet.Create(ActorPath.Parse($"{contact.Address}/system/receptionist")));
             var client = system.ActorOf(ClusterClient.Props(settings), "bowire-cluster-client");
             return new Connection(system, client);
+        }
+
+        /// <summary>
+        /// #148 — until the host's receptionist answers over remoting, or the
+        /// transport says the host cannot be reached. The client asked the
+        /// receptionist for its contacts first, over the same association,
+        /// so by then the client has its answer too.
+        /// </summary>
+        public async Task ReachAsync(Contact contact, CancellationToken ct)
+        {
+            var reached = new TaskCompletionSource<ActorIdentity>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var probe = System.ActorOf(Props.Create(() => new Reach(contact, reached)));
+            try
+            {
+                using var cancel = ct.Register(() => reached.TrySetCanceled(ct));
+                var identity = await reached.Task.ConfigureAwait(false);
+                if (identity.Subject is null)
+                    throw new InvalidOperationException(
+                        $"{contact.Address} runs no ClusterClient receptionist. The host has to run Akka.Cluster and call EnableBowireRemoteTap().");
+            }
+            finally
+            {
+                System.Stop(probe);
+            }
+        }
+    }
+
+    // Identifies the receptionist; an association error for its address is the refusal.
+    private sealed class Reach : ReceiveActor
+    {
+        public Reach(Contact contact, TaskCompletionSource<ActorIdentity> reached)
+        {
+            var address = Address.Parse(contact.Address);
+            Context.System.EventStream.Subscribe(Self, typeof(global::Akka.Remote.AssociationErrorEvent));
+            Context.ActorSelection($"{contact.Address}/system/receptionist").Tell(new Identify(null));
+            Receive<ActorIdentity>(reached.TrySetResult);
+            Receive<global::Akka.Remote.AssociationErrorEvent>(e => e.RemoteAddress == address, e => reached.TrySetException(
+                new InvalidOperationException($"{contact.Address} cannot be reached: {e.Cause?.Message}", e.Cause)));
         }
     }
 
