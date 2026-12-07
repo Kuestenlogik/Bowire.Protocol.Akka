@@ -137,19 +137,32 @@ internal static class DispatcherMethods
     internal static List<DispatcherInfo> Sample(ExtendedActorSystem system)
     {
         var root = (ActorRefWithCell)system.Provider.RootGuardian;
-        var seen = new Dictionary<string, (MessageDispatcher Dispatcher, int Actors, int Waiting, long Queued)>(StringComparer.Ordinal);
+        var seen = new Dictionary<MessageDispatcher, (MessageDispatcher Dispatcher, int Actors, int Waiting, long Queued)>(ReferenceEqualityComparer.Instance);
         foreach (var actor in ActorTree.Subtree(root))
         {
             if (actor.Underlying is not ActorCell cell) continue;
             var dispatcher = cell.Dispatcher;
             var queued = cell.NumberOfMessages;
-            seen.TryGetValue(dispatcher.Id, out var entry);
-            seen[dispatcher.Id] = (dispatcher, entry.Actors + 1, entry.Waiting + (queued > 0 ? 1 : 0), entry.Queued + queued);
+            seen.TryGetValue(dispatcher, out var entry);
+            seen[dispatcher] = (dispatcher, entry.Actors + 1, entry.Waiting + (queued > 0 ? 1 : 0), entry.Queued + queued);
         }
         return [.. seen.Values
             .Select(e => Describe(e.Dispatcher, e.Actors, e.Waiting, e.Queued))
             .OrderBy(d => d.Id, StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// The dispatcher's id, or for one without (#160) its type and instance.
+    /// </summary>
+    /// <remarks>
+    /// A dispatcher its configurator builds directly, not looked up by path,
+    /// has no id: Akka.TestKit's <c>CallingThreadDispatcher</c> is one. The id
+    /// made for it stays the same while the dispatcher lives, so the list still
+    /// pages by id and <c>Load</c> still finds it by id.
+    /// </remarks>
+    internal static string IdOf(MessageDispatcher dispatcher) =>
+        dispatcher.Id ?? string.Create(CultureInfo.InvariantCulture,
+            $"{dispatcher.GetType().FullName}@{RuntimeHelpers.GetHashCode(dispatcher):x8}");
 
     private static DispatcherInfo Describe(MessageDispatcher dispatcher, int actors, int waiting, long queued)
     {
@@ -159,7 +172,7 @@ internal static class DispatcherMethods
         var forkJoin = string.Equals(executor, "fork-join-executor", StringComparison.Ordinal);
         var threads = pinned ? actors : forkJoin ? ForkJoinThreads(config) : (int?)null;
         return new DispatcherInfo(
-            Id: dispatcher.Id,
+            Id: IdOf(dispatcher),
             Type: dispatcher.GetType().FullName ?? dispatcher.GetType().Name,
             Executor: executor,
             Threads: pinned || forkJoin ? "dedicated" : string.Equals(executor, "current-context-executor", StringComparison.Ordinal) ? "synchronization-context" : "dotnet-thread-pool",
@@ -266,7 +279,7 @@ internal static class DispatcherMethods
 public sealed record DispatcherPage(IReadOnlyList<DispatcherInfo> Dispatchers, string? NextPageToken);
 
 /// <summary>One dispatcher actors run on (#108).</summary>
-/// <param name="Id">Its id, the configuration path, e.g. <c>akka.actor.default-dispatcher</c>.</param>
+/// <param name="Id">Its id, the configuration path, e.g. <c>akka.actor.default-dispatcher</c>; for a dispatcher without one, its type and instance (#160).</param>
 /// <param name="Type">Its type, e.g. <c>Akka.Dispatch.Dispatcher</c>.</param>
 /// <param name="Executor">The executor its configuration names.</param>
 /// <param name="Threads">Whose threads it runs on: <c>dotnet-thread-pool</c>, <c>dedicated</c> or <c>synchronization-context</c>.</param>
