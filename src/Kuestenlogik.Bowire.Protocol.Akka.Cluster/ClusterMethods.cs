@@ -8,6 +8,7 @@ using System.Threading.Channels;
 using Akka.Actor;
 using Akka.Cluster;
 using Kuestenlogik.Bowire.Models;
+using Kuestenlogik.Bowire.Topology;
 
 namespace Kuestenlogik.Bowire.Protocol.Akka.Cluster;
 
@@ -213,45 +214,83 @@ internal static class ClusterMethods
 /// <summary>Turns the cluster's events into frames for one stream.</summary>
 internal sealed class ClusterEventForwarder : ReceiveActor
 {
+    // The members as this stream has told them so far: every frame's
+    // topology is the state after its own event. The cluster's read view
+    // (Cluster.State) is another subscriber and can lag behind this one.
+    private readonly Dictionary<UniqueAddress, Member> _members = [];
+    private readonly HashSet<UniqueAddress> _unreachable = [];
+    private readonly Dictionary<string, string?> _roleLeaders = new(StringComparer.Ordinal);
+    private string? _leader;
+
     public ClusterEventForwarder(ChannelWriter<ClusterEventFrame> writer, ClusterFilter filter)
     {
-        bool Wanted(Member m) => filter.Wants(m);
         var allowDown = ClusterDown.Allowed(Context.System);
+        var self = global::Akka.Cluster.Cluster.Get(Context.System).SelfAddress.ToString();
         static string Now() => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
-        var cluster = global::Akka.Cluster.Cluster.Get(Context.System);
         // #142 — every frame also carries the members after the change.
         void Write(string kind, ClusterMember? member, string? leader, string? role) =>
-            writer.TryWrite(new ClusterEventFrame(kind, member, leader, role, Now(), ClusterTopology.Now(cluster, Wanted, allowDown)));
+            writer.TryWrite(new ClusterEventFrame(kind, member, leader, role, Now(), Topology(self, filter, allowDown)));
 
-        // With InitialStateAsSnapshot the current state arrives first; a
-        // stream of changes only has no use for it.
-        Receive<ClusterEvent.CurrentClusterState>(_ => { });
+        // With InitialStateAsSnapshot the current state arrives first: no
+        // frame of its own, but the members every later frame starts from.
+        Receive<ClusterEvent.CurrentClusterState>(state =>
+        {
+            foreach (var m in state.Members) _members[m.UniqueAddress] = m;
+            foreach (var m in state.Unreachable) _unreachable.Add(m.UniqueAddress);
+            _leader = state.Leader?.ToString();
+            foreach (var role in state.AllRoles) _roleLeaders[role] = state.RoleLeader(role)?.ToString();
+        });
         Receive<ClusterEvent.IMemberEvent>(e =>
         {
-            if (!Wanted(e.Member)) return;
+            if (e is ClusterEvent.MemberRemoved)
+            {
+                _members.Remove(e.Member.UniqueAddress);
+                _unreachable.Remove(e.Member.UniqueAddress);
+            }
+            else
+            {
+                _members[e.Member.UniqueAddress] = e.Member;
+            }
+            if (!filter.Wants(e.Member)) return;
             Write(Kind(e), ClusterMethods.ToMember(e.Member, reachable: true), null, null);
         });
         Receive<ClusterEvent.UnreachableMember>(e =>
         {
-            if (Wanted(e.Member))
+            _members[e.Member.UniqueAddress] = e.Member;
+            _unreachable.Add(e.Member.UniqueAddress);
+            if (filter.Wants(e.Member))
                 Write("unreachable", ClusterMethods.ToMember(e.Member, reachable: false), null, null);
         });
         Receive<ClusterEvent.ReachableMember>(e =>
         {
-            if (Wanted(e.Member))
+            _members[e.Member.UniqueAddress] = e.Member;
+            _unreachable.Remove(e.Member.UniqueAddress);
+            if (filter.Wants(e.Member))
                 Write("reachable", ClusterMethods.ToMember(e.Member, reachable: true), null, null);
         });
         Receive<ClusterEvent.LeaderChanged>(e =>
         {
+            _leader = e.Leader?.ToString();
             if (filter.WantsLeader(e.Leader?.ToString()))
                 Write("leader-changed", null, e.Leader?.ToString(), null);
         });
         Receive<ClusterEvent.RoleLeaderChanged>(e =>
         {
+            _roleLeaders[e.Role] = e.Leader?.ToString();
             if ((filter.Roles.Count == 0 || filter.Roles.Contains(e.Role)) && filter.WantsLeader(e.Leader?.ToString()))
                 Write("role-leader-changed", null, e.Leader?.ToString(), e.Role);
         });
     }
+
+    private BowireTopology Topology(string self, ClusterFilter filter, bool allowDown) => ClusterTopology.Of(
+        self,
+        _leader,
+        _roleLeaders,
+        [.. _members.Values
+            .Where(filter.Wants)
+            .OrderBy(m => m.Address, Member.AddressOrdering)
+            .Select(m => ClusterMethods.ToMember(m, !_unreachable.Contains(m.UniqueAddress)))],
+        allowDown);
 
     // The event's own name, as a client reads it: MemberUp -> up.
     private static string Kind(ClusterEvent.IMemberEvent e) => e switch

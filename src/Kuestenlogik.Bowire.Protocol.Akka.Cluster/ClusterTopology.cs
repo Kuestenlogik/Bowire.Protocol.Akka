@@ -32,16 +32,6 @@ internal static class ClusterTopology
         return new BowireTopology(nodes, edges);
     }
 
-    /// <summary>The topology of the cluster as it stands now, through the members <paramref name="wanted"/> lets through.</summary>
-    internal static BowireTopology Now(global::Akka.Cluster.Cluster cluster, Func<Member, bool> wanted, bool allowDown)
-    {
-        var state = cluster.State;
-        var unreachable = state.Unreachable.Select(m => m.UniqueAddress).ToHashSet();
-        var members = state.Members.Where(wanted).Select(m => ClusterMethods.ToMember(m, !unreachable.Contains(m.UniqueAddress))).ToList();
-        var roleLeaders = state.AllRoles.ToDictionary(role => role, role => state.RoleLeader(role)?.ToString(), StringComparer.Ordinal);
-        return Of(cluster.SelfAddress.ToString(), state.Leader?.ToString(), roleLeaders, members, allowDown);
-    }
-
     private static BowireTopologyNode Node(ClusterMember member, string self, string? leader, IReadOnlyDictionary<string, string?> roleLeaders, bool allowDown)
     {
         var isSelf = string.Equals(member.Address, self, StringComparison.Ordinal);
