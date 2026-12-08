@@ -190,6 +190,42 @@ public sealed class BowireAkkaExtension : IExtension
     /// <summary>Take the permission back; open Tell channels refuse from now on.</summary>
     public void DisableTell() => TellPolicy = null;
 
+    private volatile Func<IEnumerable<KeyValuePair<string, IActorRef>>>? _names;
+
+    /// <summary>
+    /// Give the host's actors names the workbench shows (#162): the actor tree
+    /// carries them on each node, and the Tell forms offer the named actors
+    /// the policy allows as targets. Read on every request, so an actor named
+    /// after this call shows up without calling it again. Akka.Hosting's
+    /// <c>ActorRegistry</c> comes in through
+    /// <c>Kuestenlogik.Bowire.Protocol.Akka.Hosting</c>; any other host can
+    /// pass its own. Naming allows nothing: Tell stays the policy's decision.
+    /// </summary>
+    public void NameActors(Func<IEnumerable<KeyValuePair<string, IActorRef>>> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        _names = names;
+    }
+
+    /// <summary>The named actors in name order, each with its path from the root; empty when the host named none.</summary>
+    internal IReadOnlyList<(string Name, string Path)> NamedActors()
+    {
+        if (_names is not { } names) return [];
+        try
+        {
+            return [.. names()
+                .Where(n => !string.IsNullOrEmpty(n.Key) && n.Value is not null && !n.Value.IsNobody())
+                .Select(n => (Name: n.Key, Path: n.Value.Path.ToStringWithoutAddress()))
+                .OrderBy(n => n.Name, StringComparer.Ordinal)
+                .ThenBy(n => n.Path, StringComparer.Ordinal)];
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // The host's source changed or went away while it was read: no names this time.
+            return [];
+        }
+    }
+
     internal void AuditTell(TellTarget target) =>
         // Every tell leaves a line in the system's own log: who asked is the
         // workbench, what and where is here.

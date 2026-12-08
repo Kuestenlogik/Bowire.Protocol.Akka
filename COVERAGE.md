@@ -21,6 +21,7 @@ What this plugin covers from the Akka.NET surface, and what it deliberately does
 | **Per-actor mailbox** | `Props.WithMailbox("akka.actor.bowire-tap")` + HOCON config block | ✅ |
 | **Global default mailbox** | `akka.actor.default-mailbox.mailbox-type = "...BowireTapMailbox..."` | ✅ taps and dead letters (`BowireTapModesTests`) |
 | **Mixed** (default tap + actor-specific override) | Both wirings active simultaneously | ✅ each message exactly once (`BowireTapModesTests`) |
+| **Akka.Hosting** | `Kuestenlogik.Bowire.Protocol.Akka.Hosting` — `WithBowire()` on the `AkkaConfigurationBuilder`, defaults from `Bowire:Akka`; `ActorRegistry` keys as actor names | ✅ the generated HOCON equals the hand-written one and gives the same Tell policy; tap, Tell and names in a host started after Bowire (#162, `WithBowireTests`) |
 
 Until #33 / #36 the global-default row was ticked while every mailbox test used `Props.WithMailbox` — and that untested mode was the one in which dead-letter capture was silently off.
 

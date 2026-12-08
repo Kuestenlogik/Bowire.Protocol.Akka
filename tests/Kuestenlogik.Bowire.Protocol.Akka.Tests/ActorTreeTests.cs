@@ -144,6 +144,43 @@ public sealed class ActorTreeTests() : AkkaTestKit("tree")
         Assert.Equal("NotFound", missing.Status);
     }
 
+    // #162 — names a host gives its actors: on the node, read on every request,
+    // and a source that fails or names a stopped actor costs no page.
+    [Fact]
+    public void Names_The_Host_Gives_Are_On_The_Node_And_Read_On_Every_Request()
+    {
+        var (system, ext) = Start();
+        var dock = system.ActorOf(Props.Create(() => new Berth()), "dock");
+        var crane = system.ActorOf(Props.Create(() => new Berth()), "crane");
+        var named = new List<KeyValuePair<string, IActorRef>> { new("Dock", dock), new("Gone", ActorRefs.Nobody) };
+        ext.NameActors(() => named);
+
+        var nodes = ext.Tree.Children("/user", 0, null).Nodes;
+        Assert.Equal(["Dock"], nodes.Single(n => n.Name == "dock").Names);
+        Assert.Null(nodes.Single(n => n.Name == "crane").Names);
+
+        named.Add(new("Crane", crane));
+        named.Add(new("Lifter", crane));
+        Assert.Equal(["Crane", "Lifter"], ext.Tree.Children("/user", 0, null).Nodes.Single(n => n.Name == "crane").Names);
+
+        ext.NameActors(() => throw new InvalidOperationException("collection was modified"));
+        Assert.All(ext.Tree.Children("/user", 0, null).Nodes, n => Assert.Null(n.Names));
+    }
+
+    [Fact]
+    public void The_Tell_Path_Field_Offers_The_Named_Actors_The_Policy_Allows()
+    {
+        var policy = TellPolicy.FromTypeInfos(["/user/dock-*"], [TellPolicy.ReflectionTypeInfo(typeof(string))]);
+
+        var plain = BowireAkkaProtocol.PathField(policy, []);
+        Assert.Null(plain.Example);
+        Assert.DoesNotContain("Named", plain.Description, StringComparison.Ordinal);
+
+        var named = BowireAkkaProtocol.PathField(policy, [("Dock", "/user/dock-1"), ("Pier", "/user/dock-2")]);
+        Assert.Equal("/user/dock-1", named.Example);
+        Assert.Contains("Named by the host: Dock = /user/dock-1, Pier = /user/dock-2.", named.Description, StringComparison.Ordinal);
+    }
+
     private sealed class SingleService(ActorSystem system) : IServiceProvider
     {
         public object? GetService(Type serviceType) => serviceType == typeof(ActorSystem) ? system : null;

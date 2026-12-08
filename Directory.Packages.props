@@ -27,6 +27,8 @@
     <PackageVersion Include="Akka.Persistence" Version="1.5.76" />
     <PackageVersion Include="Akka.Persistence.Query" Version="1.5.76" />
     <PackageVersion Include="Akka.Streams" Version="1.5.76" />
+    <!-- Akka.Hosting: WithBowire() on its builder (#162); same version line as Akka. -->
+    <PackageVersion Include="Akka.Hosting" Version="1.5.76" />
 
     <!-- Test-only -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Kuestenlogik.Bowire" />
+    <PackageReference Include="Akka" />
+    <PackageReference Include="Akka.Hosting" />
+    <ProjectReference Include="..\..\src\Kuestenlogik.Bowire.Protocol.Akka.Hosting\Kuestenlogik.Bowire.Protocol.Akka.Hosting.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The harbour of the plain sample, set up through Akka.Hosting instead. -->
+    <Compile Include="..\Kuestenlogik.Bowire.Protocol.Akka.Sample\Actors\*.cs" Link="Actors\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

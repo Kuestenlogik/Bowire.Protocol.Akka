@@ -70,6 +70,7 @@
 .akka-tree-depth { background: var(--bowire-accent-subtle, rgba(139, 125, 255, 0.14)); color: var(--bowire-accent-text, #5b4dd6); }
 .akka-tree-restarts { background: var(--bowire-warning-bg, rgba(251, 191, 36, 0.12)); color: var(--bowire-warning, #b7791f); }
 .akka-tree-tapped { background: var(--bowire-success-bg, rgba(52, 211, 153, 0.12)); color: var(--bowire-success, #12805c); }
+.akka-tree-named { background: transparent; border: 1px solid var(--bowire-accent-subtle, rgba(139, 125, 255, 0.34)); color: var(--bowire-accent-text, #5b4dd6); }
 .akka-tree-tell { background: var(--bowire-error-bg, rgba(248, 113, 113, 0.12)); color: var(--bowire-error, #c53030); }
 
 .akka-tree-more { padding: 2px 0 2px 22px; }

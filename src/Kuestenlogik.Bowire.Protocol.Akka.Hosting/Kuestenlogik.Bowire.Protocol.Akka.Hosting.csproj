@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Akka.Hosting support for the Bowire Akka.NET plugin: WithBowire() on the AkkaConfigurationBuilder sets up the tap mailbox, the Tell policy and the message types' JSON type info from code or from the Bowire:Akka configuration section, without HOCON, and names the actors of the ActorRegistry in the actor tree and the Tell forms. A separate package so that hosts without Akka.Hosting do not pull it in.</Description>
+    <PackageId>Kuestenlogik.Bowire.Protocol.Akka.Hosting</PackageId>
+    <PackageTags>bowire;bowire-plugin;akka;akka-net;akka-hosting;actor-model;developer-tools</PackageTags>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kuestenlogik.Bowire.Protocol.Akka\Kuestenlogik.Bowire.Protocol.Akka.csproj" />
+    <PackageReference Include="Akka.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kuestenlogik.Bowire.Protocol.Akka.Hosting.Tests" />
+  </ItemGroup>
+
+</Project>

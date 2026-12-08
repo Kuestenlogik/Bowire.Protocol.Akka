@@ -212,11 +212,16 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
         };
 
         List<BowireMethodInfo> methods = [monitor, throughput, mailboxes, TypesMethod()];
-        var policy = _system is ExtendedActorSystem system ? BowireAkkaExtensionProvider.Instance.Apply(system).TellPolicy : null;
+        var extension = _system is ExtendedActorSystem system ? BowireAkkaExtensionProvider.Instance.Apply(system) : null;
+        var policy = extension?.TellPolicy;
+        // #162 — the actors the host named that a tell may reach, offered as targets.
+        IReadOnlyList<(string Name, string Path)> targets = policy is null || extension is null
+            ? []
+            : [.. extension.NamedActors().Where(n => policy.AllowsPath(n.Path))];
         if (policy is not null)
         {
-            methods.Add(TellMethod(policy));
-            methods.Add(AskMethod(policy));
+            methods.Add(TellMethod(policy, targets));
+            methods.Add(AskMethod(policy, targets));
         }
         List<BowireServiceInfo> services =
         [
@@ -229,7 +234,7 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             DispatcherMethods.Service(Id),
             SchedulerMethods.Service(Id),
         ];
-        if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy)));
+        if (policy is not null) services.Add(new BowireServiceInfo(Name: TellServiceName, Package: Id, Methods: TellFormMethods(policy, targets)));
         foreach (var contribution in _contributions) services.AddRange(contribution.Services(_system, Id));
         return Task.FromResult(services);
     }
@@ -585,18 +590,14 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
     }
 
     /// <summary>Tap/Ask as the host's policy allows it: the same fields as Tell, a timeout instead of a channel.</summary>
-    private static BowireMethodInfo AskMethod(TellPolicy policy) => new(
+    private static BowireMethodInfo AskMethod(TellPolicy policy, IReadOnlyList<(string Name, string Path)> targets) => new(
         Name: AskMethodName,
         FullName: $"{TapServiceName}/{AskMethodName}",
         ClientStreaming: false,
         ServerStreaming: false,
         InputType: new BowireMessageInfo("AskRequest", $"{TapServiceName}.AskRequest",
         [
-            new BowireFieldInfo("path", 1, "string", "required", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
-            {
-                Required = true,
-                Description = $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}.",
-            },
+            PathField(policy, targets),
             new BowireFieldInfo("messageType", 2, "enum", "required", IsMap: false, IsRepeated: false, MessageType: null,
                 EnumValues: [.. policy.MessageTypes.Keys.Order(StringComparer.Ordinal).Select((name, i) => new BowireEnumValue(name, i))])
             {
@@ -673,21 +674,32 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
             .OrderBy(t => t.Item1, StringComparer.Ordinal)];
 
     /// <summary>The Tell service's methods: one unary method per allowed type, its form built from the type's JSON type info.</summary>
-    private static List<BowireMethodInfo> TellFormMethods(TellPolicy policy) =>
-        [.. FormNames(policy).Select(n => TypedTellMethod(policy, n.Method, n.Type))];
+    private static List<BowireMethodInfo> TellFormMethods(TellPolicy policy, IReadOnlyList<(string Name, string Path)> targets) =>
+        [.. FormNames(policy).Select(n => TypedTellMethod(policy, targets, n.Method, n.Type))];
 
-    private static BowireMethodInfo TypedTellMethod(TellPolicy policy, string method, string type) => new(
+    /// <summary>
+    /// The path field of the Tell forms: the policy's patterns, and the actors
+    /// the host named (#162, Akka.Hosting's <c>ActorRegistry</c>) that the
+    /// policy lets a tell reach, the first of them as the example.
+    /// </summary>
+    internal static BowireFieldInfo PathField(TellPolicy policy, IReadOnlyList<(string Name, string Path)> targets) =>
+        new("path", 1, "string", "required", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
+        {
+            Required = true,
+            Description = targets.Count == 0
+                ? $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}."
+                : $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}. Named by the host: {string.Join(", ", targets.Select(t => $"{t.Name} = {t.Path}"))}.",
+            Example = targets.Count == 0 ? null : targets[0].Path,
+        };
+
+    private static BowireMethodInfo TypedTellMethod(TellPolicy policy, IReadOnlyList<(string Name, string Path)> targets, string method, string type) => new(
         Name: method,
         FullName: $"{TellServiceName}/{method}",
         ClientStreaming: false,
         ServerStreaming: false,
         InputType: new BowireMessageInfo($"Tell{MessageForm.TypeName(policy.MessageTypes[type])}", $"{TellServiceName}.{method}",
         [
-            new BowireFieldInfo("path", 1, "string", "required", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
-            {
-                Required = true,
-                Description = $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}.",
-            },
+            PathField(policy, targets),
             new BowireFieldInfo("message", 2, "message", "optional", IsMap: false, IsRepeated: false,
                 MessageType: MessageForm.Of(policy.TypeInfo(type)), EnumValues: null)
             {
@@ -721,18 +733,14 @@ public sealed class BowireAkkaProtocol : IBowireProtocol, IBowireManualEntry, Ku
     /// The Tell method as the host's policy allows it: the message types to
     /// choose from, the path patterns in the description.
     /// </summary>
-    private static BowireMethodInfo TellMethod(TellPolicy policy) => new(
+    private static BowireMethodInfo TellMethod(TellPolicy policy, IReadOnlyList<(string Name, string Path)> targets) => new(
         Name: TellMethodName,
         FullName: $"{TapServiceName}/{TellMethodName}",
         ClientStreaming: true,
         ServerStreaming: true,
         InputType: new BowireMessageInfo("TellRequest", $"{TapServiceName}.TellRequest",
         [
-            new BowireFieldInfo("path", 1, "string", "required", IsMap: false, IsRepeated: false, MessageType: null, EnumValues: null)
-            {
-                Required = true,
-                Description = $"A concrete actor path, e.g. /user/dock-1. Allowed: {string.Join(", ", policy.Paths)}.",
-            },
+            PathField(policy, targets),
             new BowireFieldInfo("messageType", 2, "enum", "required", IsMap: false, IsRepeated: false, MessageType: null,
                 EnumValues: [.. policy.MessageTypes.Keys.Order(StringComparer.Ordinal).Select((name, i) => new BowireEnumValue(name, i))])
             {

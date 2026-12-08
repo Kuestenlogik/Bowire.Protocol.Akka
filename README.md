@@ -86,6 +86,44 @@ akka.actor.mailbox.requirements {
 
 Both modes capture dead letters, and they can be combined — an actor that asks for the named tap mailbox explicitly is tapped once, not twice. The dead-letter bridge is created when the first Bowire client subscribes, so it never runs into the actor system's own bootstrap (up to 1.0.21 it was spawned at bootstrap, which the global mode made fail — dead letters were silently missing there). Should creating it ever fail, the actor system's log says so and the next subscriber tries again.
 
+### Or: on Akka.Hosting, without HOCON
+
+A host that builds its actor system with [Akka.Hosting](https://github.com/akkadotnet/Akka.Hosting) adds the separate package **`Kuestenlogik.Bowire.Protocol.Akka.Hosting`** and calls `WithBowire()` on the builder instead of steps 1 and 2:
+
+```sh
+dotnet add package Kuestenlogik.Bowire.Protocol.Akka.Hosting
+```
+
+```csharp
+builder.Services.AddAkka("Harbor", (akka, sp) => akka
+    .WithBowire(sp.GetRequiredService<IConfiguration>(), o => o.Tell.Types.Add(HarborJson.Default.ScheduleArrival))
+    .WithActors((system, registry) =>
+        registry.Register<HarborMasterActor>(system.ActorOf(HarborMasterActor.Build(), "harbor-master"))));
+builder.Services.AddBowire();
+```
+
+The defaults come from the `Bowire:Akka` configuration section, which code may change after it:
+
+```json
+{
+  "Bowire": {
+    "Akka": {
+      "TapAllActors": true,
+      "Tell": { "Paths": [ "/user/harbor-master" ], "MessageTypes": [ "Harbor.Messages.CloseBerth, Harbor" ] }
+    }
+  }
+}
+```
+
+- `akka.actor.bowire-tap` is always defined, so an actor can ask for it; `TapAllActors` makes the tap the default mailbox, actors with a stash included.
+- `Tell.Paths` and `Tell.MessageTypes` are the `bowire.akka.tell` section; `Tell.Types` (code only) adds types with their source-generated JSON type info, so a trimmed or AOT host sends them without reflection. Tell stays off without paths and types.
+- What `WithBowire()` writes is the HOCON of steps 1 and 2, so the actor system ends up with the same settings either way. The configuration is read key by key, without the reflection-based binder.
+- The actors in Akka.Hosting's `ActorRegistry` carry their key in the actor tree (`names` on each node, a label in the view), and the Tell forms offer the ones the policy allows as targets. Naming allows nothing by itself.
+
+Bowire may be mapped before the host starts: the actor system is Akka.Hosting's DI singleton, and the registry is read on every request, so actors registered while the host starts show up as soon as they are there. A host without Akka.Hosting names its actors itself with `BowireAkkaExtensionProvider.Instance.Apply(system).NameActors(() => …)`.
+
+A runnable host on Akka.Hosting is [`samples/Kuestenlogik.Bowire.Protocol.Akka.Hosting.Sample`](https://github.com/Kuestenlogik/Bowire.Protocol.Akka/tree/main/samples/Kuestenlogik.Bowire.Protocol.Akka.Hosting.Sample) (<http://localhost:5081/bowire>).
+
 ### 3. Watch in Bowire
 
 Open the Bowire workbench (`/bowire` in embedded mode, or the `bowire` CLI), pick the **Akka.NET** tab, and stream `Tap/MonitorMessages`. Every message landing in a tapped mailbox — and every dead letter — appears in real time.

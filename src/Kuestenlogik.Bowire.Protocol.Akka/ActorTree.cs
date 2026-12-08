@@ -23,7 +23,14 @@ public sealed record ActorNode(
     int MailboxDepth,
     long Restarts,
     bool Tapped,
-    bool TellAllowed);
+    bool TellAllowed)
+{
+    /// <summary>
+    /// The names the host gave it (#162), such as its keys in Akka.Hosting's
+    /// <c>ActorRegistry</c>; null when it has none.
+    /// </summary>
+    public IReadOnlyList<string>? Names { get; init; }
+}
 
 /// <summary>A page of an actor's children (#100), in name order.</summary>
 /// <param name="Parent">The actor whose children these are; null when it does not exist.</param>
@@ -73,6 +80,8 @@ public sealed class ActorTree
     {
         pageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
         if (Resolve(path) is not { } parent) return new ActorTreePage(null, [], null);
+        var names = _extension.NamedActors().ToLookup(n => n.Path, n => n.Name, StringComparer.Ordinal);
+        ActorNode NodeOf(ActorRefWithCell actor) => Node(actor, names);
 
         var children = parent.Children
             .OfType<ActorRefWithCell>()
@@ -82,7 +91,7 @@ public sealed class ActorTree
             .ToList();
         var more = children.Count > pageSize;
         if (more) children.RemoveAt(pageSize);
-        return new ActorTreePage(Node(parent), [.. children.Select(Node)], more ? children[^1].Path.Name : null);
+        return new ActorTreePage(NodeOf(parent), [.. children.Select(NodeOf)], more ? children[^1].Path.Name : null);
     }
 
     /// <summary>
@@ -116,7 +125,7 @@ public sealed class ActorTree
         return current;
     }
 
-    private ActorNode Node(ActorRefWithCell actor)
+    private ActorNode Node(ActorRefWithCell actor, ILookup<string, string> names)
     {
         var fromRoot = actor.Path.ToStringWithoutAddress();
         var cell = actor.Underlying;
@@ -132,7 +141,10 @@ public sealed class ActorTree
             MailboxDepth: cell.NumberOfMessages,
             Restarts: _extension.Lifecycle.RestartsOf(actor.Path.ToString()),
             Tapped: _extension.IsTapped(actor.Path.ToString()),
-            TellAllowed: _extension.TellPolicy?.AllowsPath(fromRoot) == true);
+            TellAllowed: _extension.TellPolicy?.AllowsPath(fromRoot) == true)
+        {
+            Names = names.Contains(fromRoot) ? [.. names[fromRoot]] : null,
+        };
     }
 }
 

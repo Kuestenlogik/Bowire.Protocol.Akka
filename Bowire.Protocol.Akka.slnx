@@ -5,6 +5,7 @@
     <Project Path="src/Kuestenlogik.Bowire.Protocol.Akka.Remote/Kuestenlogik.Bowire.Protocol.Akka.Remote.csproj" />
     <Project Path="src/Kuestenlogik.Bowire.Protocol.Akka.Persistence/Kuestenlogik.Bowire.Protocol.Akka.Persistence.csproj" />
     <Project Path="src/Kuestenlogik.Bowire.Protocol.Akka.Streams/Kuestenlogik.Bowire.Protocol.Akka.Streams.csproj" />
+    <Project Path="src/Kuestenlogik.Bowire.Protocol.Akka.Hosting/Kuestenlogik.Bowire.Protocol.Akka.Hosting.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kuestenlogik.Bowire.Protocol.Akka.Tests/Kuestenlogik.Bowire.Protocol.Akka.Tests.csproj" />
@@ -12,10 +13,12 @@
     <Project Path="tests/Kuestenlogik.Bowire.Protocol.Akka.Remote.Tests/Kuestenlogik.Bowire.Protocol.Akka.Remote.Tests.csproj" />
     <Project Path="tests/Kuestenlogik.Bowire.Protocol.Akka.Persistence.Tests/Kuestenlogik.Bowire.Protocol.Akka.Persistence.Tests.csproj" />
     <Project Path="tests/Kuestenlogik.Bowire.Protocol.Akka.Streams.Tests/Kuestenlogik.Bowire.Protocol.Akka.Streams.Tests.csproj" />
+    <Project Path="tests/Kuestenlogik.Bowire.Protocol.Akka.Hosting.Tests/Kuestenlogik.Bowire.Protocol.Akka.Hosting.Tests.csproj" />
     <Project Path="tests/Kuestenlogik.Bowire.Protocol.Akka.NoReflection.Tests/Kuestenlogik.Bowire.Protocol.Akka.NoReflection.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Kuestenlogik.Bowire.Protocol.Akka.Sample/Kuestenlogik.Bowire.Protocol.Akka.Sample.csproj" />
+    <Project Path="samples/Kuestenlogik.Bowire.Protocol.Akka.Hosting.Sample/Kuestenlogik.Bowire.Protocol.Akka.Hosting.Sample.csproj" />
   </Folder>
   <Folder Name="/solution items/">
     <File Path="README.md" />

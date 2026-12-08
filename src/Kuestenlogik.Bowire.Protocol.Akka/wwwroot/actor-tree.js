@@ -133,6 +133,12 @@
             caret.setAttribute('aria-label', 'Expand ' + node.name);
             row.appendChild(caret);
             row.appendChild(el('span', 'akka-tree-name', node.name));
+            // #162 - the names the host gave the actor (Akka.Hosting's ActorRegistry keys).
+            if (Array.isArray(node.names)) {
+                node.names.forEach(function (n) {
+                    row.appendChild(badge('akka-tree-named', n, 'Named ' + n + ' by the host'));
+                });
+            }
             if (node.actorType) {
                 var type = el('span', 'akka-tree-type', simpleName(node.actorType));
                 type.title = node.actorType;
