@@ -5,17 +5,13 @@
 // page it was given, loads an actor's children when it is expanded, a page
 // at a time with "show more", and follows starts, stops and restarts live
 // through Lifecycle/Events where the host publishes them. Every read goes
-// through the plugin's own calls, as the CLI or MCP would make them.
+// through the plugin's own calls, as the CLI or MCP would make them: the
+// widget API's ctx.host.invoke and invokeStream (Bowire 2.14).
 (function () {
     'use strict';
 
     var KIND = 'akka.actor-tree';
     var PAGE_SIZE = 200;
-
-    function prefix() {
-        var cfg = window.__BOWIRE_CONFIG__ || {};
-        return cfg.prefix || '';
-    }
 
     function el(tag, cls, text) {
         var e = document.createElement(tag);
@@ -49,7 +45,7 @@
     }
 
     function mount(container, ctx) {
-        var host = (ctx && ctx.host) || { fetch: window.fetch.bind(window) };
+        var host = ctx.host;
         // No theme of its own: the workbench's variables reach the tree, and
         // a data-theme here would pin them to one mode.
         var root = el('div', 'akka-tree');
@@ -69,12 +65,7 @@
         async function children(path, pageToken) {
             var body = { path: path, pageSize: PAGE_SIZE };
             if (pageToken) body.pageToken = pageToken;
-            var resp = await host.fetch(prefix() + '/api/invoke', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ protocol: 'akka', service: 'Tree', method: 'Children', messages: [JSON.stringify(body)] })
-            });
-            var result = await resp.json();
+            var result = await host.invoke({ protocol: 'akka', service: 'Tree', method: 'Children', messages: [JSON.stringify(body)] });
             return parse(result && result.response) || { nodes: [] };
         }
 
@@ -240,26 +231,41 @@
             });
         }
 
+        // Leaving the loop (return) stops the stream; so does stop() for a
+        // stream that is waiting for its next frame.
+        function stop() {
+            if (live) { try { live.return(); } catch (e) { /* closing */ } }
+            live = null;
+        }
+
         async function follow(path) {
-            if (live && live.return) { try { live.return(); } catch (e) { /* closing */ } }
-            if (!host.subscribeSse) return;
+            stop();
             var pattern = path === '/' ? '*' : path + '/*';
-            var messages = JSON.stringify([JSON.stringify({ paths: [pattern] })]);
-            var url = prefix() + '/api/invoke/stream?protocol=akka&service=Lifecycle&method=Events&messages=' + encodeURIComponent(messages);
-            var stream = host.subscribeSse(url);
-            live = stream;
+            var stream = null;
             try {
-                for await (var envelope of stream) {
+                stream = host.invokeStream({ protocol: 'akka', service: 'Lifecycle', method: 'Events', messages: [JSON.stringify({ paths: [pattern] })] });
+                live = stream;
+                for await (var frame of stream) {
                     if (closed || live !== stream) return;
-                    var data = parse(envelope && envelope.data);
-                    if (data && data.__bowireStreamError) {
-                        status.textContent = 'Live updates need akka.actor.telemetry.enabled = on in the host.';
+                    // Without telemetry the plugin answers with one error
+                    // frame: Bowire hands it on as the frame's error, its
+                    // data still the __bowireStreamError envelope.
+                    var data = parse(frame && frame.data);
+                    var error = (frame && frame.error) || (data && data.__bowireStreamError);
+                    if (error) {
+                        status.textContent = error.kind === 'not-configured'
+                            ? 'Live updates need akka.actor.telemetry.enabled = on in the host.'
+                            : 'Live updates stopped' + (error.message ? ': ' + error.message : '.');
                         return;
                     }
                     changed(data);
                 }
             } catch (e) {
-                // The stream ended; the tree stays as last read.
+                // The call failed after the frames before it: say so, the
+                // tree stays as last read.
+                if (!closed && live === stream) {
+                    status.textContent = 'Live updates stopped' + (e && e.message ? ': ' + e.message : '.');
+                }
             }
         }
 
@@ -291,7 +297,7 @@
 
         return function () {
             closed = true;
-            if (live && live.return) { try { live.return(); } catch (e) { /* closing */ } }
+            stop();
             root.remove();
         };
     }

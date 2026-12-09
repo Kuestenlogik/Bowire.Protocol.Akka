@@ -33,6 +33,7 @@ actor mailbox ─enqueue─▶ BowireTapMailbox ─▶ BowireAkkaExtension ─fa
 - .NET 10
 - Akka.NET ≥ 1.5
 - A Bowire-enabled host — `Kuestenlogik.Bowire` ≥ 2.13.0, < 3.0 (see the [compatibility matrix](https://github.com/Kuestenlogik/Bowire/blob/main/docs/architecture/compatibility.md))
+- From 1.6, the workbench views (actor tree, cluster members) call the plugin through Bowire's widget API `ctx.host.invoke` / `invokeStream` and need Bowire ≥ 2.14
 
 ## Install
 

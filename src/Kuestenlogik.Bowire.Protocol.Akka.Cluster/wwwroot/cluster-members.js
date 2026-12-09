@@ -7,16 +7,12 @@
 // Cluster/Events and reads Cluster/Members again on a change, so the view
 // always shows the cluster's own state rather than one pieced together from
 // events. Every read goes through the plugin's own calls, as the CLI or MCP
-// would make them.
+// would make them: the widget API's ctx.host.invoke and invokeStream
+// (Bowire 2.14).
 (function () {
     'use strict';
 
     var KIND = 'akka.cluster-members';
-
-    function prefix() {
-        var cfg = window.__BOWIRE_CONFIG__ || {};
-        return cfg.prefix || '';
-    }
 
     function el(tag, cls, text) {
         var e = document.createElement(tag);
@@ -39,7 +35,7 @@
     function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
     function mount(container, ctx) {
-        var host = (ctx && ctx.host) || { fetch: window.fetch.bind(window) };
+        var host = ctx.host;
         var root = el('div', 'akka-members');
         var summary = el('div', 'akka-members-summary');
         var table = el('table', 'akka-members-table');
@@ -59,12 +55,7 @@
         var following = false;
 
         async function members() {
-            var resp = await host.fetch(prefix() + '/api/invoke', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ protocol: 'akka', service: 'Cluster', method: 'Members', messages: ['{}'] })
-            });
-            var result = await resp.json();
+            var result = await host.invoke({ protocol: 'akka', service: 'Cluster', method: 'Members', messages: ['{}'] });
             return parse(result && result.response);
         }
 
@@ -129,21 +120,21 @@
         }
 
         async function follow() {
-            if (following || !host.subscribeSse) return;
+            if (following) return;
             following = true;
-            var messages = JSON.stringify(['{}']);
-            var url = prefix() + '/api/invoke/stream?protocol=akka&service=Cluster&method=Events&messages=' + encodeURIComponent(messages);
-            var stream = host.subscribeSse(url);
-            live = stream;
             try {
-                for await (var envelope of stream) {
+                live = host.invokeStream({ protocol: 'akka', service: 'Cluster', method: 'Events', messages: ['{}'] });
+                for await (var frame of live) {
                     if (closed) return;
-                    var data = parse(envelope && envelope.data);
-                    if (data && data.__bowireStreamError) return;
+                    // No cluster: the plugin's one error frame, handed on by
+                    // Bowire as the frame's error beside the envelope.
+                    var data = parse(frame && frame.data);
+                    if ((frame && frame.error) || (data && data.__bowireStreamError)) return;
                     changed();
                 }
             } catch (e) {
-                // The stream ended; the view stays as last read.
+                // The call failed after the frames before it; the view
+                // stays as last read.
             }
         }
 
@@ -161,7 +152,7 @@
 
         return function () {
             closed = true;
-            if (live && live.return) { try { live.return(); } catch (e) { /* closing */ } }
+            if (live) { try { live.return(); } catch (e) { /* closing */ } }
             root.remove();
         };
     }

@@ -53,7 +53,8 @@ Version numbers are the published NuGet package versions of
 - **1.6** — hosts on Akka.Hosting: the tap, Tell and the `ActorRegistry` from
   the builder (#162); cluster metrics per node in the topology (#163); the
   leases a system uses (#164); the whole journal by offset, paged and
-  followed live (#165).
+  followed live (#165). The workbench views call the plugin through
+  Bowire's `bowire.invoke.v1` widget API and need Bowire 2.14.
 
 ---
 
