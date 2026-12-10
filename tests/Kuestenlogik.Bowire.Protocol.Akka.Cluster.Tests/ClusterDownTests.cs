@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Akka.Actor;
+using Akka.Cluster;
 using Akka.Configuration;
 using Akka.Event;
 using AkkaCluster = Akka.Cluster.Cluster;
@@ -118,7 +119,35 @@ public sealed class ClusterDownTests : IAsyncLifetime
         Assert.Contains("does not down itself", self.Response, StringComparison.Ordinal);
         Assert.Equal("NotFound", unknown.Status);
         Assert.Equal("InvalidArgument", none.Status);
-        Assert.Equal(global::Akka.Cluster.MemberStatus.Up, AkkaCluster.Get(a).SelfMember.Status);
+        // From the publisher, not SelfMember: that reads a view another
+        // subscriber updates, which can trail the OnMemberUp callback (#169).
+        var member = (await Snapshot(a)).Members.Single(m => m.Address == AkkaCluster.Get(a).SelfAddress);
+        Assert.Equal(global::Akka.Cluster.MemberStatus.Up, member.Status);
+    }
+
+    private static async Task<ClusterEvent.CurrentClusterState> Snapshot(ActorSystem system)
+    {
+        var state = new TaskCompletionSource<ClusterEvent.CurrentClusterState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var listener = system.ActorOf(Props.Create(() => new SnapshotListener(state)));
+        try
+        {
+            return await state.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        }
+        finally
+        {
+            system.Stop(listener);
+        }
+    }
+
+    private sealed class SnapshotListener : ReceiveActor
+    {
+        public SnapshotListener(TaskCompletionSource<ClusterEvent.CurrentClusterState> state)
+            => Receive<ClusterEvent.CurrentClusterState>(s => state.TrySetResult(s));
+
+        protected override void PreStart() => AkkaCluster.Get(Context.System)
+            .Subscribe(Self, ClusterEvent.SubscriptionInitialStateMode.InitialStateAsSnapshot, typeof(ClusterEvent.IMemberEvent));
+
+        protected override void PostStop() => AkkaCluster.Get(Context.System).Unsubscribe(Self);
     }
 
     [Fact]
