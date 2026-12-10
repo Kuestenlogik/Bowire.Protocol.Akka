@@ -56,6 +56,13 @@ public sealed class WithBowireTests
         host.Dispose();
     }
 
+    // An actor made from outside (ActorOf on the system, as Akka.Hosting does)
+    // starts behind a placeholder; its own cell, and with it the tap mailbox,
+    // comes when the guardian gets to it. An answer from the actor is the sign
+    // it is there (#168).
+    private static Task<ActorIdentity> Started(ActorSelection actor)
+        => actor.Ask<ActorIdentity>(new Identify(null), TimeSpan.FromSeconds(30), Ct);
+
     private static async Task<JsonElement> Children(BowireAkkaProtocol protocol, string path)
     {
         var result = await protocol.InvokeAsync("akka://embedded", "Tree", "Children",
@@ -84,6 +91,7 @@ public sealed class WithBowireTests
         await host.StartAsync(Ct);
         try
         {
+            await Started(host.Services.GetRequiredService<ActorSystem>().ActorSelection("/user/orders"));
             var page = await Children(protocol, "/user");
             var orders = Assert.Single(page.GetProperty("nodes").EnumerateArray(), n => n.GetProperty("name").GetString() == "orders");
             Assert.True(orders.GetProperty("tapped").GetBoolean());
@@ -132,6 +140,7 @@ public sealed class WithBowireTests
             Assert.Null(BowireAkkaExtensionProvider.Instance.Apply((ExtendedActorSystem)system).TellPolicy);
             // The named mailbox is still there for an actor that asks for it.
             var asking = system.ActorOf(Props.Create(() => new OrdersActor()).WithMailbox("akka.actor.bowire-tap"), "asking");
+            await Started(system.ActorSelection(asking.Path));
             var tapped = Assert.Single((await Children(protocol, "/user")).GetProperty("nodes").EnumerateArray(),
                 n => n.GetProperty("name").GetString() == "asking");
             Assert.True(tapped.GetProperty("tapped").GetBoolean());
