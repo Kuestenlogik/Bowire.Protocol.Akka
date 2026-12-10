@@ -5,15 +5,15 @@
   <ItemGroup>
     <!-- Bowire contract package — IBowireProtocol + the model
          types used by DiscoverAsync / InvokeAsync return values. -->
-    <PackageVersion Include="Kuestenlogik.Bowire" Version="2.13.0" />
-    <PackageVersion Include="Kuestenlogik.Bowire.ManualEntry" Version="2.13.0" />
+    <PackageVersion Include="Kuestenlogik.Bowire" Version="2.14.0" />
+    <PackageVersion Include="Kuestenlogik.Bowire.ManualEntry" Version="2.14.0" />
     <!-- Sample and tests: Bowire's MCP adapter, which offers the plugin's
          methods to agents as tools (#109). The plugin itself needs nothing
          of it. -->
-    <PackageVersion Include="Kuestenlogik.Bowire.Protocol.Mcp" Version="2.13.0" />
+    <PackageVersion Include="Kuestenlogik.Bowire.Protocol.Mcp" Version="2.14.0" />
     <!-- Tests: the flow engine's stream watch, which `bowire test` uses to
          hold a step to the frames it causes (#139). -->
-    <PackageVersion Include="Kuestenlogik.Bowire.Flows" Version="2.13.0" />
+    <PackageVersion Include="Kuestenlogik.Bowire.Flows" Version="2.14.0" />
 
     <!-- Akka.NET core — IActorRef / Mailbox / Extension contracts.
          Cluster + ClusterClient land here in 0.2.0 when the external-
