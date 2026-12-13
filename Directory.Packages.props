@@ -47,7 +47,7 @@
          against, the in-memory one and a SQL one on SQLite. -->
     <PackageVersion Include="Akka.Persistence.Query.InMemory" Version="1.5.76" />
     <PackageVersion Include="Akka.Persistence.Sql" Version="1.5.73" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <!-- XPlat coverage collector — drives the dotnet test coverage
          collection flag and drops one cobertura.xml per test project
          for CI / Codecov upload. -->
